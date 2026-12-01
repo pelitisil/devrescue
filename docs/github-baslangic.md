@@ -1,48 +1,27 @@
-# Yeni GitHub reposuna yükleme
+# GitHub çalışma başlangıcı
 
-## Hazırlık
+Repo hazır: https://github.com/pelitisil/devrescue (private).
 
-Git ve Python 3.12 kurulu olsun. ZIP'i açın; terminal `pyproject.toml` bulunan
-`devrescue` klasöründe olsun. Önce README kurulum/denetim adımını çalıştırın.
-
-GitHub'da kendi hesabınızda `devrescue` adlı **boş** bir repo açın. Görünürlüğü
-ekiple belirleyin. Başlangıçta GitHub üzerinden ek README/.gitignore/lisans
-oluşturmayın; bu dosyalar pakette zaten var. Diğer dört kişiyi collaborator
-olarak ekleyin ve davetleri kabul ettiklerinden emin olun.
-
-## İlk commit
+Repo sahibi diğer dört kişiyi Settings → Collaborators üzerinden davet eder. Herkes kendi GitHub hesabını kullanır.
 
 ```sh
-git init -b main
-git status --short --untracked-files=all
-git add .
-git status --short
-git commit -m "chore: PRD 1.3 ekip başlangıç iskeleti"
+git clone https://github.com/pelitisil/devrescue.git
+cd devrescue
+git switch develop
+git pull --ff-only origin develop
 ```
 
-Commit öncesi listede gerçek veri, model, `.venv` veya gizli dosya olmamalı.
-Git isim/e-posta istiyorsa kendi Git kimliğinizi yerelde ayarlayın; arkadaşınızın
-kimliğini kullanmayın.
-
-GitHub'ın gösterdiği HTTPS adresiyle aşağıdaki **YERINE_KENDI_REPO_ADRESINIZI**
-yer tutucusunu değiştirin; satırı bu hâliyle çalıştırmayın:
+Kurulum README içindedir. Günlük push hedefi develop:
 
 ```sh
-git remote add origin YERINE_KENDI_REPO_ADRESINIZI
-git push -u origin main
+git pull --ff-only origin develop
+git add <yalniz-ilgili-dosyalar>
+git commit -m "feat: tamamlanan görevi açıkla"
+git push origin develop
 ```
 
-Kimlik doğrulamasını kendi GitHub hesabınız/Git Credential Manager ile yapın.
-Parola veya token repo dosyasına yazılmaz. Hiçbir repo bu paketle otomatik açılmadı.
+Aynı dosyada çalışmayı koordine edin. Force push kullanmayın. Büyük görevlerde develop tabanlı feature dalı ve develop hedefli PR kullanılabilir.
 
-## Diğer dört kişi
+Hazır sürüm develop → main PR ile aktarılır. main için PR ve bir onay zorunluluğu, yönetici dahil bypass yasağı tanımlandı; force push ve silme izni verilmedi. Branch kilidi kullanılmadı; böylece onaylı PR birleştirilebilir. CI kurulmadı.
 
-GitHub'daki **gerçek** repo adresini kopyalayıp clone eder; ZIP'ten ayrı bir
-ikinci tarihçe başlatmaz. README kurulumu ardından kendi feature dalını açar.
-
-## CODEOWNERS
-
-`.github/CODEOWNERS.example` yalnız şablondur; şu an otomatik reviewer atamaz.
-Gerçek GitHub kullanıcı adlarını ekleyip örnek uzantısını kaldırmadan etkin
-olduğu söylenmez. Kişi adları GitHub login yerine geçmez.
-CI ve branch protection bu pakette kurulu değildir; eklemek ayrıca ekip kararıdır.
+.github/CODEOWNERS.example yalnız örnektir; gerçek kullanıcı adları girilmeden etkin değildir.

@@ -71,7 +71,7 @@ Beyza ve ekip G0'da alanları onaylayıp dondurmalıdır.
 ## Ekipte ilk gün
 
 1. Kişi 2 repo başlangıcını yükler; dört arkadaşını collaborator olarak ekler.
-2. Herkes aynı `main` üzerinden kendi `feature/person-N-konu` dalını açar.
+2. Herkes `develop` dalında çalışır ve değişikliklerini `develop` dalına push eder. Daha büyük işler için `develop` tabanlı `feature/person-N-konu` dalı açıp PR hedefini `develop` seçebilirsiniz.
 3. Beyza ortak tipleri ve ham alan sözlüğünü; sen teknik modül kurallarını;
    Nisanur split/etiket planını; Elif örnek metrik/görsel/riski; Ömer örnek
    öneri ve ekran akışını hazırlar.
@@ -95,7 +95,7 @@ Sosyal analiz **H**, teknik risk **R12**, ML girdileri **F6** görünümüdür;
 
 [docs/github-baslangic.md](docs/github-baslangic.md) içindeki adımları uygulayın.
 ZIP'te `.git` geçmişi ve kişisel GitHub kullanıcı adları bulunmaz. Otomatik
-CI/dağıtım veya branch protection kurulmuş değildir. Önceki PRD 1.0/1.1/1.2
+CI/dağıtım kurulmuş değildir. GitHub reposunda `main` için PR ve bir onay zorunluluğu, yönetici dahil bypass yasağı tanımlandı. `main` doğrudan push hedefi değildir; hazır sürüm `develop → main` PR ile aktarılır. Önceki PRD 1.0/1.1/1.2
 paketleri yerine bu klasördeki **1.3** belgelerini kullanın.
 
 ## Kaynak ve kapsam
