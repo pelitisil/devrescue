@@ -1,0 +1,43 @@
+# Python ve yerel ortamlar
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+# Editör ve işletim sistemi
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+# Kimlik bilgileri ve yerel ayarlar
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+config/*.local.json
+# Gerçek veri ve üretilmiş çıktı: açıklayıcı dosyalar kalsın
+/data/**
+!/data/README.md
+!/data/raw/
+!/data/raw/.gitkeep
+!/data/raw/README.md
+!/data/interim/
+!/data/interim/.gitkeep
+!/data/processed/
+!/data/processed/.gitkeep
+/artifacts/**
+!/artifacts/README.md
+!/artifacts/.gitkeep
+*.log
+# Model veya arşiv yanlışlıkla başka klasöre konursa da dışlansın
+*.joblib
+*.pkl
+*.pickle
+*.zip
+*.7z

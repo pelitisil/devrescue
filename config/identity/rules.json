@@ -1,0 +1,8 @@
+{
+  "rule_status": "pending",
+  "owner": "Kişi 1",
+  "allow_name_only_matching": false,
+  "require_evidence": true,
+  "respect_available_at": true,
+  "manual_overrides": []
+}

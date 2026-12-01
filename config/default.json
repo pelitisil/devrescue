@@ -1,0 +1,21 @@
+{
+  "schema_version": 3,
+  "project_root": "..",
+  "raw_data_path": "data/raw/ReactiveX-RxJava.json",
+  "artifact_dir": "artifacts",
+  "analysis_cutoff": "2015-08-06T00:00:00Z",
+  "risk_months": 12,
+  "feature_months": 6,
+  "seed": 42,
+  "max_recommendations": 3,
+  "bot_rules_path": "config/bots.json",
+  "identity_rules_path": "config/identity/rules.json",
+  "module_rules_path": "config/modules/rules.json",
+  "model_path": "artifacts/ml/evaluation_model.joblib",
+  "splits_path": "config/splits.json",
+  "score_weights": {
+    "social": 0.5,
+    "technical": 0.3,
+    "risk": 0.2
+  }
+}

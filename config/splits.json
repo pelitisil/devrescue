@@ -1,0 +1,30 @@
+{
+  "timezone": "UTC",
+  "interval": "[start,end)",
+  "splits": [
+    {
+      "name": "train_a",
+      "feature_start": "2013-01-01T00:00:00Z",
+      "cutoff": "2013-07-01T00:00:00Z",
+      "label_end": "2014-01-01T00:00:00Z"
+    },
+    {
+      "name": "train_b",
+      "feature_start": "2013-07-01T00:00:00Z",
+      "cutoff": "2014-01-01T00:00:00Z",
+      "label_end": "2014-07-01T00:00:00Z"
+    },
+    {
+      "name": "validation",
+      "feature_start": "2014-01-01T00:00:00Z",
+      "cutoff": "2014-07-01T00:00:00Z",
+      "label_end": "2015-01-01T00:00:00Z"
+    },
+    {
+      "name": "test",
+      "feature_start": "2014-07-01T00:00:00Z",
+      "cutoff": "2015-01-01T00:00:00Z",
+      "label_end": "2015-07-01T00:00:00Z"
+    }
+  ]
+}

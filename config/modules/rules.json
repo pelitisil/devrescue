@@ -1,0 +1,13 @@
+{
+  "rule_status": "pending",
+  "owner": "Kişi 2",
+  "source_roots": [],
+  "subproject_rules": [],
+  "rename_evidence": [],
+  "merge_main_and_test_package": true,
+  "unique_contribution_key": [
+    "commit_sha",
+    "module_id"
+  ],
+  "note": "Gerçek kaynak kökleri ve alt proje önceliği veri incelenerek doldurulacak; boş liste tamamlanmış eşleme değildir."
+}

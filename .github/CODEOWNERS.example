@@ -1,0 +1,7 @@
+# Bu dosya örnektir; CODEOWNERS adı verilene ve gerçek loginler eklenene kadar etkin değildir.
+# Kişi 1 Beyza: contracts/, data/{raw_io,identity,social,asof}.py, config/identity/
+# Kişi 2 Zeynep: data/technical.py, graphs/, config/modules/, ilk repo/ortam kurulumu
+# Kişi 3 Nisanur: ml/, config/ml.json, config/splits.json
+# Kişi 4 Elif: analysis/, visuals/, risk/
+# Kişi 5 Ömer: recommendations/, ui/, context.py, orchestration.py, app.py, pipeline.py
+# Örnek sözdizimi (gerçek login yazılmadan kullanmayın): /contracts/ @GERCEK_GITHUB_LOGIN

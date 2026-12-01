@@ -1,0 +1,6 @@
+include app.py README.md CONTRIBUTING.md .python-version .editorconfig .gitignore .gitattributes
+include requirements.txt requirements-dev.txt uv.lock
+recursive-include config *.json
+recursive-include docs *.md
+recursive-include tests *.py *.json *.md
+recursive-include .github *.md *.example

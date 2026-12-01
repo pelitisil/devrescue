@@ -1,0 +1,12 @@
+{
+  "rule_status": "draft_verify_against_raw",
+  "owner": "Kişi 1",
+  "excluded_logins": [
+    "cloudbees-pull-request-builder",
+    "ghost"
+  ],
+  "excluded_raw_author_labels": [
+    "bob t builder"
+  ],
+  "note": "Ham JSON anahtarları Beyza tarafından doğrulanmadan resmî temizlik sonucu sayılmaz."
+}

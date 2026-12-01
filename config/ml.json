@@ -1,0 +1,42 @@
+{
+  "owner": "Kişi 3",
+  "model": "RandomForestClassifier",
+  "parameters": {
+    "n_estimators": 300,
+    "max_depth": 8,
+    "min_samples_leaf": 2,
+    "class_weight": "balanced_subsample",
+    "random_state": 42
+  },
+  "negative_sampling_ratio": 5,
+  "sampling_applies_to": [
+    "train_a",
+    "train_b"
+  ],
+  "threshold_candidates": [
+    0.1,
+    0.2,
+    0.3,
+    0.4,
+    0.5,
+    0.6,
+    0.7,
+    0.8,
+    0.9
+  ],
+  "threshold_tie_break": "higher",
+  "final_refit": [
+    "train_a",
+    "train_b",
+    "validation"
+  ],
+  "test_usage": "evaluate_once_after_freeze",
+  "feature_columns": [
+    "common_neighbors",
+    "jaccard",
+    "common_modules",
+    "technical_cosine",
+    "degree_min",
+    "degree_max"
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "fixture_kind": "hand_calculated_expectation",
+  "computed_by_software": false,
+  "developer_id": "dev:a",
+  "expected": {
+    "module:m1": {
+      "affected": true,
+      "a_after": 0,
+      "R": 1.0
+    },
+    "module:m2": {
+      "affected": true,
+      "a_after": 1,
+      "R": 0.8
+    },
+    "module:m3": {
+      "affected": false,
+      "a_after": 2
+    }
+  },
+  "undirected_social_weight_a_b": 5,
+  "note": "Bu beklentiler Kişi 2/4 testlerine girdi olacak; algoritmalar henüz yazılmadı."
+}
