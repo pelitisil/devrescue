@@ -6,7 +6,7 @@ Bu testler gerçek SNet veri doğrulaması veya KAB01 tamamlandı kanıtı deği
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 from contracts.types import SCHEMA_VERSION
