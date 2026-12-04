@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -23,6 +23,22 @@ class RawComment:
     created_at: datetime
     comment_kind: str
     source_comment_id: int
+    source_path: str
+
+
+@dataclass(frozen=True)
+class PullRequestOwner:
+    pr_id: str
+    raw_author_key: str
+    created_at: datetime
+    source_path: str
+
+
+@dataclass(frozen=True)
+class CommenterObservation:
+    source_comment_id: int
+    raw_author_key: str
+    created_at: datetime
     source_path: str
 
 
@@ -50,6 +66,15 @@ class PullRequestCommitLink:
     author_name: str
     author_email: str
     source_path: str
+    pr_commit_list_status: str = "incomplete"
+
+
+@dataclass(frozen=True)
+class CommitAuthor:
+    commit_sha: str
+    author_name: str
+    author_email: str
+    source_path: str
 
 
 @dataclass(frozen=True)
@@ -67,6 +92,10 @@ class RawInput:
     pr_commit_links: tuple[PullRequestCommitLink, ...]
     observed_counts: dict[str, int]
     quarantine: tuple[RejectedRecord, ...]
+    pr_owners: tuple[PullRequestOwner, ...] = ()
+    commit_authors: tuple[CommitAuthor, ...] = ()
+    commenters: tuple[CommenterObservation, ...] = ()
+    pr_commit_list_statuses: tuple[tuple[str, str], ...] = ()
 
     @property
     def status(self) -> str:
@@ -149,13 +178,20 @@ def _rejected_comment(value: object, source_path: str, reason: str) -> RejectedR
     )
 
 
+def is_source_login(value: object) -> bool:
+    """Recognize GitHub account names and archived GitHub App bot logins."""
+    if not isinstance(value, str):
+        return False
+    account = value.removesuffix("[bot]")
+    return len(account) <= 39 and re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", account) is not None
+
+
 def _login(record: dict, field: str) -> str:
     profile = record.get(field)
     if isinstance(profile, dict):
-        try:
-            return f"login:{_string(profile, 'username')}"
-        except InvalidRecord:
-            pass
+        username = profile.get("username")
+        if is_source_login(username):
+            return f"login:{username}"
     raise InvalidRecord(f"invalid_{field}_username")
 
 
@@ -208,6 +244,10 @@ def read_raw_input(path: Path) -> RawInput:
     comments = []
     commit_file_inputs = []
     pr_commit_links = []
+    pr_owners = []
+    commit_authors = []
+    commenters = []
+    pr_commit_list_statuses = []
     quarantine = []
     counts = {
         "pull_requests": len(data["prs"]),
@@ -234,49 +274,82 @@ def read_raw_input(path: Path) -> RawInput:
         counts["pr_commit_records"] += len(link_values)
         counts["pr_reviews"] += len(reviews)
 
+        parent_reason = None
         try:
             pr_id = str(_integer(pr, "id", minimum=1))
             owner_key = _login(pr, "created_by")
         except InvalidRecord as exc:
+            pr_id = owner_key = None
+            parent_reason = str(exc)
             if not comment_values:
-                quarantine.append(RejectedRecord(pr_path, str(exc)))
-            for index, value in enumerate(comment_values):
-                source_path = f"{pr_path}.comments[{index}]"
-                quarantine.append(_rejected_comment(value, source_path, str(exc)))
-            continue
+                quarantine.append(RejectedRecord(pr_path, parent_reason))
+
+        if pr_id is not None:
+            try:
+                owner_created_at = _utc(pr, "created_at")
+            except InvalidRecord as exc:
+                quarantine.append(RejectedRecord(f"{pr_path}.created_at", str(exc)))
+            else:
+                pr_owners.append(PullRequestOwner(
+                    pr_id, owner_key, owner_created_at, f"{pr_path}.created_by"
+                ))
 
         for index, value in enumerate(comment_values):
             source_path = f"{pr_path}.comments[{index}]"
             try:
                 comment = _object(value)
                 source_id = _integer(comment, "id", minimum=1)
+                commenter_key = _login(comment, "author")
+                created_at = _utc(comment, "created_at")
+                commenters.append(CommenterObservation(
+                    source_id, commenter_key, created_at, source_path
+                ))
+                if parent_reason is not None:
+                    raise InvalidRecord(parent_reason)
                 comments.append(RawComment(
                     event_id=f"issue_comment:{source_id}",
                     pr_id=pr_id,
-                    raw_commenter_key=_login(comment, "author"),
+                    raw_commenter_key=commenter_key,
                     raw_author_key=owner_key,
-                    created_at=_utc(comment, "created_at"),
+                    created_at=created_at,
                     comment_kind="issue_comment",
                     source_comment_id=source_id,
                     source_path=source_path,
                 ))
             except InvalidRecord as exc:
-                quarantine.append(_rejected_comment(value, source_path, str(exc)))
+                quarantine.append(_rejected_comment(value, source_path, parent_reason or str(exc)))
 
+        local_links = []
+        authors = set()
+        complete = isinstance(pr.get("commits"), list)
         for index, value in enumerate(link_values):
             source_path = f"{pr_path}.commits[{index}]"
             try:
                 commit = _object(value)
-                pr_commit_links.append(PullRequestCommitLink(
-                    pr_id=pr_id,
-                    pr_owner_key=owner_key,
-                    commit_sha=_string(commit, "commit_hash"),
-                    author_name=_string(commit, "author_name"),
-                    author_email=_string(commit, "author_email"),
-                    source_path=source_path,
-                ))
+                sha = _string(commit, "commit_hash")
+                name = _string(commit, "author_name")
+                email = _string(commit, "author_email")
+                authors.add((name, email))
+                if pr_id is not None:
+                    local_links.append(PullRequestCommitLink(
+                        pr_id, owner_key, sha, name, email, source_path
+                    ))
             except InvalidRecord as exc:
+                complete = False
                 quarantine.append(RejectedRecord(source_path, str(exc)))
+
+        if not complete:
+            list_status = "incomplete"
+        elif not authors:
+            list_status = "empty"
+        elif len(authors) == 1:
+            list_status = "single_author"
+        else:
+            list_status = "multiple_authors"
+        pr_commit_list_statuses.append((f"{pr_path}.commits", list_status))
+        pr_commit_links.extend(
+            replace(link, pr_commit_list_status=list_status) for link in local_links
+        )
 
     for commit_index, value in enumerate(data["commits"]):
         commit_path = f"$.commits[{commit_index}]"
@@ -290,9 +363,10 @@ def read_raw_input(path: Path) -> RawInput:
         counts["commit_file_rows"] += len(changes)
         try:
             commit_sha = _string(commit, "commit_hash")
-            committed_at = _utc(commit, "committer_date")
             author_name = _string(commit, "author_name")
             author_email = _string(commit, "author_email")
+            commit_authors.append(CommitAuthor(commit_sha, author_name, author_email, commit_path))
+            committed_at = _utc(commit, "committer_date")
         except InvalidRecord as exc:
             quarantine.append(RejectedRecord(commit_path, str(exc)))
             continue
@@ -321,6 +395,10 @@ def read_raw_input(path: Path) -> RawInput:
         pr_commit_links=tuple(pr_commit_links),
         observed_counts=counts,
         quarantine=tuple(quarantine),
+        pr_owners=tuple(pr_owners),
+        commit_authors=tuple(commit_authors),
+        commenters=tuple(commenters),
+        pr_commit_list_statuses=tuple(pr_commit_list_statuses),
     )
 
 
