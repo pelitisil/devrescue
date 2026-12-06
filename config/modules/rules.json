@@ -1,13 +1,153 @@
 {
-  "rule_status": "pending",
+  "rule_status": "evidence_backed_partial",
   "owner": "Kişi 2",
-  "source_roots": [],
-  "subproject_rules": [],
-  "rename_evidence": [],
-  "merge_main_and_test_package": true,
-  "unique_contribution_key": [
-    "commit_sha",
-    "module_id"
+  "profile_source": {
+    "path": "data/raw/ReactiveX-RxJava.json",
+    "sha256": "26ee30127519346a8b1e1530a5227e341ce3a395d8e4515492db7408d396d10c",
+    "commit_count": 3015,
+    "commit_file_row_count": 12716,
+    "rename_row_count": 1511
+  },
+  "source_roots": [
+    {
+      "rule_id": "core-rxjava-core-main",
+      "prefix": "rxjava-core/src/main/java",
+      "source_set": "main",
+      "module_namespace": "core@rxjava-core"
+    },
+    {
+      "rule_id": "core-rxjava-core-test",
+      "prefix": "rxjava-core/src/test/java",
+      "source_set": "test",
+      "module_namespace": "core@rxjava-core"
+    },
+    {
+      "rule_id": "core-rxjava-main",
+      "prefix": "rxjava/src/main/java",
+      "source_set": "main",
+      "module_namespace": "core@rxjava"
+    },
+    {
+      "rule_id": "core-rxjava-test",
+      "prefix": "rxjava/src/test/java",
+      "source_set": "test",
+      "module_namespace": "core@rxjava"
+    },
+    {
+      "rule_id": "core-current-main",
+      "prefix": "src/main/java",
+      "source_set": "main",
+      "module_namespace": "core"
+    },
+    {
+      "rule_id": "core-current-test",
+      "prefix": "src/test/java",
+      "source_set": "test",
+      "module_namespace": "core"
+    }
   ],
-  "note": "Gerçek kaynak kökleri ve alt proje önceliği veri incelenerek doldurulacak; boş liste tamamlanmış eşleme değildir."
+  "subproject_rules": [
+    {
+      "rule_id": "language-adaptors-subproject",
+      "prefix": "language-adaptors/",
+      "module_prefix": "language-adaptors",
+      "ambiguous_source_markers": ["/src/examples/", "/src/spec/"],
+      "source_extensions": [".clj", ".groovy", ".java", ".kt", ".rb", ".scala"]
+    },
+    {
+      "rule_id": "rxjava-contrib-subproject",
+      "prefix": "rxjava-contrib/",
+      "module_prefix": "rxjava-contrib",
+      "ambiguous_source_markers": ["/src/examples/", "/src/spec/"],
+      "source_extensions": [".clj", ".groovy", ".java", ".kt", ".rb", ".scala"]
+    }
+  ],
+  "validated_root_rename_commits": [
+    {
+      "evidence_id": "commit:586c69fcc4bece32bc0da3d05ffda1b1818ca1bb",
+      "available_at": "2014-08-19T04:11:32Z",
+      "mapping_mode": "exact_paths_only",
+      "included_scopes": [
+        {
+          "previous_prefix": "rxjava-core/src/main/java/",
+          "current_prefix": "rxjava/src/main/java/",
+          "supporting_rename_rows": 220
+        },
+        {
+          "previous_prefix": "rxjava-core/src/test/java/",
+          "current_prefix": "rxjava/src/test/java/",
+          "supporting_rename_rows": 154
+        }
+      ],
+      "exceptions": [
+        {
+          "scope": "rxjava-core/src/perf/",
+          "rename_rows": 15,
+          "handling": "ambiguous_source_scope"
+        },
+        {
+          "scope": "non_source_root_files",
+          "rename_rows": 2,
+          "handling": "normal source/build/documentation classification"
+        }
+      ]
+    },
+    {
+      "evidence_id": "commit:155860eceb1a7a3e8f7d255f821056039fbce505",
+      "available_at": "2014-08-29T21:24:33Z",
+      "mapping_mode": "exact_paths_only",
+      "included_scopes": [
+        {
+          "previous_prefix": "rxjava/src/main/java/",
+          "current_prefix": "src/main/java/",
+          "supporting_rename_rows": 218
+        },
+        {
+          "previous_prefix": "rxjava/src/test/java/",
+          "current_prefix": "src/test/java/",
+          "supporting_rename_rows": 153
+        }
+      ],
+      "exceptions": [
+        {
+          "scope": "rxjava/src/perf/",
+          "rename_rows": 16,
+          "handling": "ambiguous_source_scope"
+        }
+      ]
+    }
+  ],
+  "observed_source_extensions": [".clj", ".groovy", ".java", ".kt", ".rb", ".scala"],
+  "excluded_path_patterns": [
+    "*.md",
+    "*.html",
+    "*.gradle",
+    "*.properties",
+    "*.yml",
+    "*.xml",
+    "*.classpath",
+    "*.project",
+    "*.gitignore",
+    "*.gitattributes",
+    "gradle/**",
+    "codequality/**",
+    ".settings/**",
+    "gradlew",
+    "gradlew.bat",
+    "LICENSE"
+  ],
+  "ambiguous_source_prefixes": [
+    "src/spec/",
+    "src/examples/",
+    "src/perf/",
+    "rxjava/src/perf/",
+    "rxjava-core/src/perf/",
+    "extensions/rxjava-swing/",
+    "template-client/",
+    "template-server/",
+    "rxjava-examples/"
+  ],
+  "merge_main_and_test_package": true,
+  "unique_contribution_key": ["commit_sha", "module_id"],
+  "note": "PRD ile açıkça kapsanan çekirdek Java paketleri ve language-adaptors/rxjava-contrib alt projeleri uygulanır. Özel örnek, performans, spec, template ve eski extension yolları yöntem kararı olmadan dışlanmaz; unresolved kalite sonucu üretir."
 }
