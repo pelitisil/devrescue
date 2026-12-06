@@ -55,7 +55,15 @@ def summarize_cutoff_quality(
     before = {path for path, time in times.items() if time is not None and time < cutoff}
     after = {path for path, time in times.items() if time is not None and time >= cutoff}
     reader_rejections = {row.source_path for row in raw.quarantine}
-    clean_paths = {row.source_path for row in social.comments}
+    clean_paths = set()
+    for row in social.comments:
+        clean_time = _utc_time(row.created_at)
+        if clean_time is None or clean_time >= cutoff or times.get(row.source_path) != clean_time:
+            raise ValueError(
+                f"Clean comment time at {row.source_path} must match its source "
+                "and be strictly before the cutoff."
+            )
+        clean_paths.add(row.source_path)
     dated_exclusions = Counter()
     unplaced_exclusions = Counter()
     actual_after = set()

@@ -35,6 +35,14 @@ def prepare_social_asof(
         raise ValueError("The requested cutoff and identity snapshot must be timezone-aware.")
     if normalized != snapshot_cutoff:
         raise ValueError("The identity snapshot cutoff does not match the requested cutoff.")
+    for resolution in snapshot.resolutions:
+        for evidence in resolution.evidence:
+            available_at = _utc_time(evidence.available_at)
+            if available_at is None or available_at >= normalized:
+                raise ValueError(
+                    f"Identity evidence at {evidence.source_path} must have a valid "
+                    "timezone-aware available_at strictly before the cutoff."
+                )
     social = clean_pr_comments(raw, snapshot)
     if _utc_time(social.cutoff) != normalized:
         raise ValueError("The social result cutoff does not match the requested cutoff.")

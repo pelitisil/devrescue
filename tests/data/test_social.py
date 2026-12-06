@@ -379,3 +379,64 @@ def test_single_call_is_deterministic_with_reversed_rows(tmp_path):
     raw = _read_social_input(tmp_path, ("alice", BEFORE.isoformat()), ("ghost", BEFORE.isoformat()))
     reordered = replace(raw, comments=raw.comments[::-1], commenters=raw.commenters[::-1])
     assert prepare_social_from_raw(raw, CUTOFF) == prepare_social_from_raw(reordered, CUTOFF)
+
+
+@pytest.mark.parametrize("available_at", [
+    CUTOFF + timedelta(seconds=1),
+    CUTOFF,
+    None,
+    BEFORE.replace(tzinfo=None),
+])
+def test_matching_snapshot_cutoff_does_not_admit_invalid_evidence(available_at, monkeypatch):
+    snapshot = _snapshot()
+    first, *others = snapshot.resolutions
+    (item,) = first.evidence
+    bad = replace(first, evidence=(item, replace(item, available_at=available_at)))
+    invalid_snapshot = replace(snapshot, resolutions=(bad, *others))
+
+    def unexpected_cleaning(*_args):
+        pytest.fail("Cleaning must not run with invalid snapshot evidence.")
+
+    monkeypatch.setattr(asof, "clean_pr_comments", unexpected_cleaning)
+    with pytest.raises(ValueError, match=r"available_at strictly before the cutoff"):
+        prepare_social_asof(_input(_comment()), invalid_snapshot, CUTOFF)
+
+
+def test_snapshot_accepts_past_evidence_with_utc_offset():
+    snapshot = _snapshot()
+    first, *others = snapshot.resolutions
+    (item,) = first.evidence
+    offset = timezone(timedelta(hours=3))
+    past = replace(first, evidence=(replace(item, available_at=BEFORE.astimezone(offset)),))
+    raw = _input(_comment())
+    result = prepare_social_asof(raw, replace(snapshot, resolutions=(past, *others)), CUTOFF)
+    assert result == clean_pr_comments(raw, snapshot)
+
+
+@pytest.mark.parametrize("created_at", [
+    BEFORE + timedelta(seconds=1),
+    CUTOFF,
+    CUTOFF + timedelta(seconds=1),
+    None,
+    BEFORE.replace(tzinfo=None),
+])
+def test_reconciliation_rejects_invalid_clean_time_on_the_same_source_path(created_at):
+    raw = _input(_comment())
+    snapshot = _snapshot()
+    result = clean_pr_comments(raw, snapshot)
+    (comment,) = result.comments
+    altered = replace(result, comments=(replace(comment, created_at=created_at),))
+    with pytest.raises(ValueError, match="must match its source"):
+        summarize_cutoff_quality(snapshot, altered, raw)
+
+
+def test_reconciliation_accepts_clean_time_with_an_equivalent_offset():
+    raw = _input(_comment())
+    snapshot = _snapshot()
+    result = clean_pr_comments(raw, snapshot)
+    (comment,) = result.comments
+    offset = timezone(timedelta(hours=-4))
+    shifted = replace(comment, created_at=comment.created_at.astimezone(offset))
+    assert summarize_cutoff_quality(snapshot, replace(result, comments=(shifted,)), raw) == (
+        summarize_cutoff_quality(snapshot, result, raw)
+    )
