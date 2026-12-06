@@ -14,7 +14,8 @@ if TYPE_CHECKING:
     from devrescue.data.identity import IdentitySnapshot
     from devrescue.data.raw_io import RawComment, RawInput, RejectedRecord
 
-# Exact accounts named by the source report and confirmed in the archive.
+# Kaynak proje raporu §2, Ortak PRD 1.3 §4 ve Kişi 1 PRD 1.3 §3.
+# Arşivde doğrulanmış tam loginler kullanılır.
 _VERIFIED_BOTS = frozenset({"cloudbees-pull-request-builder"})
 _GHOST = "ghost"
 _PR_COMMENT_KIND = "issue_comment"
