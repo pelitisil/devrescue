@@ -37,6 +37,13 @@ class SplitPeriod:
     label_end: datetime
 
 
+def canonical_split_periods() -> tuple[SplitPeriod, ...]:
+    return tuple(
+        SplitPeriod(name, *_EXPECTED_SPLITS[name])
+        for name in _SPLIT_ORDER
+    )
+
+
 def validate_split_spec(split_spec: Mapping[str, object]) -> tuple[SplitPeriod, ...]:
     if not isinstance(split_spec, Mapping):
         raise ConfigError("Split specification must be an object.")
