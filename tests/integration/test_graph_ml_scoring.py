@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -21,6 +22,7 @@ UTC = timezone.utc
 CUTOFF = datetime(2015, 1, 1, tzinfo=UTC)
 F6_START = datetime(2014, 7, 1, tzinfo=UTC)
 R12_START = datetime(2014, 1, 1, tzinfo=UTC)
+LATER_CUTOFF = datetime(2015, 7, 1, tzinfo=UTC)
 
 
 def _comment(event_id, commenter, author, created_at):
@@ -83,6 +85,16 @@ def _asof_bundle():
         contributions=contributions,
         module_map=(),
         quality={"coverage_complete": True},
+    )
+
+
+def _graph_tables(snapshot):
+    return (
+        snapshot.social_nodes,
+        snapshot.social_edges,
+        snapshot.technical_developers,
+        snapshot.modules,
+        snapshot.technical_edges,
     )
 
 
@@ -219,3 +231,120 @@ def test_real_graph_snapshots_flow_through_ml_candidates_features_and_scoring():
     assert [(result.u, result.v) for result in results[1:]] == candidates
     assert [result.score for result in results[1:]] == pytest.approx(expected_scores)
     assert all(result.score_type == "rf_uncalibrated" for result in results[1:])
+
+
+def test_future_events_do_not_change_past_candidates_or_features():
+    source = _asof_bundle()
+    baseline = replace(
+        source,
+        comments=tuple(row for row in source.comments if row["created_at"] < CUTOFF),
+        contributions=tuple(
+            row for row in source.contributions if row["committed_at"] < CUTOFF
+        ),
+    )
+    assert all(row["created_at"] < CUTOFF for row in baseline.comments)
+    assert all(row["committed_at"] < CUTOFF for row in baseline.contributions)
+
+    future_comments = (
+        _comment("at-cutoff-active-pair", "dev:a", "dev:d", CUTOFF),
+        _comment(
+            "after-cutoff-new-developer",
+            "dev:new",
+            "dev:a",
+            CUTOFF + timedelta(days=1),
+        ),
+    )
+    future_contributions = (
+        _contribution("at-cutoff-new-module", "dev:new", "module:future", CUTOFF),
+        _contribution(
+            "after-cutoff-active-contributor",
+            "dev:d",
+            "module:future",
+            CUTOFF + timedelta(days=2),
+        ),
+    )
+    with_future = replace(
+        baseline,
+        developers=baseline.developers + ({"developer_id": "dev:new"},),
+        comments=baseline.comments + future_comments,
+        contributions=baseline.contributions + future_contributions,
+    )
+
+    baseline_historical = build_snapshot(baseline, None, CUTOFF, "historical")
+    future_historical = build_snapshot(with_future, None, CUTOFF, "historical")
+    baseline_ml = build_snapshot(baseline, F6_START, CUTOFF, "ml")
+    future_ml = build_snapshot(with_future, F6_START, CUTOFF, "ml")
+
+    assert _graph_tables(baseline_historical) == _graph_tables(future_historical)
+    assert _graph_tables(baseline_ml) == _graph_tables(future_ml)
+    assert "dev:new" not in future_historical.social_nodes
+    assert "dev:new" not in future_ml.social_nodes
+    assert "dev:new" not in future_ml.technical_developers
+    assert "module:future" not in future_ml.modules
+
+    baseline_history = frozenset(
+        tuple(sorted((edge["src"], edge["dst"])))
+        for edge in baseline_historical.social_edges
+    )
+    future_history = frozenset(
+        tuple(sorted((edge["src"], edge["dst"])))
+        for edge in future_historical.social_edges
+    )
+    baseline_candidates = generate_candidates(baseline_ml, baseline_history)
+    future_candidates = generate_candidates(future_ml, future_history)
+    assert baseline_history == future_history
+    assert baseline_candidates
+    assert baseline_candidates == future_candidates
+
+    baseline_vectors = []
+    for pair in baseline_candidates:
+        features = compute_pair_features(baseline_ml, pair)
+        baseline_vectors.append(
+            (pair, tuple(features[column] for column in FEATURE_COLUMNS))
+        )
+    baseline_vectors = tuple(baseline_vectors)
+
+    future_vectors = []
+    for pair in future_candidates:
+        features = compute_pair_features(future_ml, pair)
+        future_vectors.append((pair, tuple(features[column] for column in FEATURE_COLUMNS)))
+    future_vectors = tuple(future_vectors)
+    assert baseline_vectors == future_vectors
+
+    later_baseline = replace(
+        baseline,
+        metadata=replace(baseline.metadata, analysis_cutoff=LATER_CUTOFF),
+    )
+    later_with_future = replace(
+        with_future,
+        metadata=replace(with_future.metadata, analysis_cutoff=LATER_CUTOFF),
+    )
+    later_f6_start = datetime(2015, 1, 1, tzinfo=UTC)
+    later_baseline_historical = build_snapshot(
+        later_baseline, None, LATER_CUTOFF, "historical"
+    )
+    later_future_historical = build_snapshot(
+        later_with_future, None, LATER_CUTOFF, "historical"
+    )
+    later_baseline_ml = build_snapshot(
+        later_baseline, later_f6_start, LATER_CUTOFF, "ml"
+    )
+    later_future_ml = build_snapshot(
+        later_with_future, later_f6_start, LATER_CUTOFF, "ml"
+    )
+
+    assert _graph_tables(later_baseline_historical) != _graph_tables(
+        later_future_historical
+    )
+    assert _graph_tables(later_baseline_ml) != _graph_tables(later_future_ml)
+    assert "dev:new" not in later_baseline_ml.technical_developers
+    assert "dev:new" in later_future_ml.technical_developers
+    assert "module:future" not in later_baseline_ml.modules
+    assert "module:future" in later_future_ml.modules
+    assert (
+        "dev:a",
+        "dev:d",
+    ) in {
+        (edge["src"], edge["dst"])
+        for edge in later_future_ml.social_edges
+    }
