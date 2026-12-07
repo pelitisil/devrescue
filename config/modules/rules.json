@@ -119,6 +119,10 @@
   ],
   "observed_source_extensions": [".clj", ".groovy", ".java", ".kt", ".rb", ".scala"],
   "excluded_path_patterns": [
+    "*.class",
+    "*/.settings/**",
+    "README.txt",
+    "*/README.txt",
     "*.md",
     "*.html",
     "*.gradle",
