@@ -1,14 +1,19 @@
+import hashlib
+import json
 import math
+import platform
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
+from importlib.metadata import version
 from numbers import Real
 from typing import Any
 
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import confusion_matrix, f1_score, precision_score, recall_score
 
-from contracts.types import FEATURE_COLUMNS, ModelBundle, Row, TemporalDataset
+from contracts.types import FEATURE_COLUMNS, SCHEMA_VERSION, ModelBundle, Row, TemporalDataset
 from devrescue.config import ConfigError, ProjectConfig, parse_utc
 from devrescue.errors import ModuleNotReady
 from devrescue.ml.sampling import sample_training_negatives
@@ -19,6 +24,13 @@ _CANONICAL_PERIODS = canonical_split_periods()
 _PERIOD_ORDER = tuple(period.name for period in _CANONICAL_PERIODS)
 _TRAIN_SPLITS = frozenset(("train_a", "train_b"))
 _DATE_VALIDATION_SPLITS = ("train_a", "train_b", "validation")
+_RF_PARAMETERS = {
+    "n_estimators": 300,
+    "max_depth": 8,
+    "min_samples_leaf": 2,
+    "class_weight": "balanced_subsample",
+    "random_state": 42,
+}
 
 
 @dataclass(frozen=True)
@@ -56,6 +68,7 @@ def fit_and_select_threshold(
         raise ValueError("dataset.rows must be a tuple.")
 
     _validate_split_dates(dataset)
+    _validate_observed_horizons(dataset)
     validation_rows = [
         row for row in dataset.rows if row.get("split") == "validation"
     ]
@@ -87,40 +100,18 @@ def fit_and_select_threshold(
         for row in training_rows
     ]
 
-    model = RandomForestClassifier(
-        n_estimators=300,
-        max_depth=8,
-        min_samples_leaf=2,
-        class_weight="balanced_subsample",
-        random_state=42,
-    )
+    model = _new_random_forest()
     model.fit(training_features, training_labels)
 
     validation_scores = _positive_class_scores(model, validation_features)
     threshold, threshold_scores = _select_threshold(validation_scores, validation_labels)
-    validation_predictions = [
-        int(score >= threshold) for score in validation_scores
-    ]
-    warnings = _validation_warnings(validation_labels, validation_predictions)
-    metrics: Row = {
-        "threshold": threshold,
-        "precision": float(
-            precision_score(validation_labels, validation_predictions, zero_division=0)
-        ),
-        "recall": float(
-            recall_score(validation_labels, validation_predictions, zero_division=0)
-        ),
-        "f1": float(f1_score(validation_labels, validation_predictions, zero_division=0)),
-        "confusion_matrix": confusion_matrix(
-            validation_labels, validation_predictions, labels=[0, 1]
-        ).tolist(),
-        "class_counts": {
-            "negative": sum(label == 0 for label in validation_labels),
-            "positive": sum(label == 1 for label in validation_labels),
-        },
-        "row_count": len(validation_rows),
-        "threshold_scores": threshold_scores,
-    }
+    metrics, warnings = _classification_metrics(
+        validation_labels,
+        validation_scores,
+        threshold,
+        "Validation",
+    )
+    metrics["threshold_scores"] = threshold_scores
 
     return TrainingResult(
         model=model,
@@ -132,6 +123,161 @@ def fit_and_select_threshold(
     )
 
 
+def refit_and_evaluate(
+    dataset: TemporalDataset,
+    ml_config: Mapping[str, object],
+) -> ModelBundle:
+    _validate_ml_config(ml_config)
+    if ml_config.get("final_refit") != ["train_a", "train_b", "validation"]:
+        raise ValueError("ml_config.final_refit must be ['train_a', 'train_b', 'validation'].")
+    if ml_config.get("test_usage") != "evaluate_once_after_freeze":
+        raise ValueError(
+            "ml_config.test_usage must be 'evaluate_once_after_freeze'."
+        )
+
+    selection = fit_and_select_threshold(dataset, ml_config)
+    canonical_periods = {period.name: period for period in _CANONICAL_PERIODS}
+    test_period = canonical_periods["test"]
+    test_rows = [row for row in dataset.rows if row.get("split") == "test"]
+    if not test_rows:
+        raise ValueError("test split is empty.")
+
+    test_period_quality = dataset.quality["periods"]["test"]
+    observed_until_value = test_period_quality.get("observed_until")
+    observed_until = _parse_utc(observed_until_value, "test observed_until")
+    if observed_until < test_period.label_end:
+        raise ValueError(
+            "test observed_until does not reach the canonical test label_end."
+        )
+
+    for index, row in enumerate(test_rows):
+        cutoff = _parse_utc(row.get("cutoff"), f"test row {index} cutoff")
+        label_end = _parse_utc(row.get("label_end"), f"test row {index} label_end")
+        if cutoff != test_period.cutoff or label_end != test_period.label_end:
+            raise ValueError(f"test row {index} dates do not match the canonical test period.")
+    test_labels = [
+        _binary_label(row, index, "test")
+        for index, row in enumerate(test_rows)
+    ]
+    test_features = _feature_matrix(test_rows, "test")
+
+    sampled = sample_training_negatives(dataset)
+    sampled_training_rows = [
+        row for row in sampled.rows if row.get("split") in _TRAIN_SPLITS
+    ]
+    validation_rows = [
+        row for row in dataset.rows if row.get("split") == "validation"
+    ]
+    validation_labels = [
+        _binary_label(row, index, "validation")
+        for index, row in enumerate(validation_rows)
+    ]
+    validation_features = _feature_matrix(validation_rows, "final validation")
+    training_labels = [
+        _binary_label(row, index, "training")
+        for index, row in enumerate(sampled_training_rows)
+    ]
+    training_features = _feature_matrix(sampled_training_rows, "final training")
+
+    final_rows = [*sampled_training_rows, *validation_rows]
+    final_labels = [*training_labels, *validation_labels]
+    final_features = [*training_features, *validation_features]
+    if set(final_labels) != {0, 1}:
+        raise ValueError("final refit pool must contain both positive and negative classes.")
+
+    final_model = _new_random_forest()
+    final_model.fit(final_features, final_labels)
+    test_scores = _positive_class_scores(final_model, test_features)
+    test_metrics, test_warnings = _classification_metrics(
+        test_labels,
+        test_scores,
+        selection.threshold,
+        "Test",
+    )
+
+    evaluation: Row = {
+        "validation": {
+            **selection.validation,
+            "period": "validation",
+            "cutoff": _utc_isoformat(canonical_periods["validation"].cutoff),
+            "label_end": _utc_isoformat(canonical_periods["validation"].label_end),
+            "warnings": list(selection.warnings),
+        },
+        "test": {
+            **test_metrics,
+            "period": "test",
+            "cutoff": _utc_isoformat(test_period.cutoff),
+            "label_end": _utc_isoformat(test_period.label_end),
+            "observed_until": _utc_isoformat(observed_until),
+            "warnings": list(test_warnings),
+        },
+    }
+
+    package_versions = {
+        "python": platform.python_version(),
+        "numpy": version("numpy"),
+        "scikit-learn": version("scikit-learn"),
+        "scipy": version("scipy"),
+    }
+    source_metadata = {
+        split: deepcopy(dataset.quality["periods"][split]["metadata"])
+        for split in _PERIOD_ORDER
+    }
+    period_details = {
+        period.name: {
+            "feature_start": _utc_isoformat(period.feature_start),
+            "cutoff": _utc_isoformat(period.cutoff),
+            "label_end": _utc_isoformat(period.label_end),
+        }
+        for period in _CANONICAL_PERIODS
+    }
+    final_class_counts = {
+        "negative": sum(label == 0 for label in final_labels),
+        "positive": sum(label == 1 for label in final_labels),
+        "total": len(final_labels),
+    }
+    model_card: Row = {
+        "model": "RandomForestClassifier",
+        "periods": period_details,
+        "training_periods": ["train_a", "train_b"],
+        "validation_period": "validation",
+        "test_period": "test",
+        "final_refit_periods": ["train_a", "train_b", "validation"],
+        "feature_columns": list(FEATURE_COLUMNS),
+        "feature_schema_version": SCHEMA_VERSION,
+        "parameters": dict(_RF_PARAMETERS),
+        "seed": _RF_PARAMETERS["random_state"],
+        "threshold": selection.threshold,
+        "sampling": deepcopy(sampled.quality["sampling"]),
+        "final_fit_class_counts": final_class_counts,
+        "source_metadata": source_metadata,
+        **_model_card_quality_metadata(dataset.quality),
+        "identity_standardization_assumption": (
+            "Historical link prediction uses backward-standardized identities; "
+            "identity observation time is not treated as historical event time."
+        ),
+        "probability_calibration": "uncalibrated",
+        "package_versions": package_versions,
+    }
+    model_id = _stable_model_id(
+        final_model,
+        final_rows,
+        final_features,
+        final_labels,
+        selection.threshold,
+        model_card,
+    )
+    return ModelBundle(
+        model=final_model,
+        model_id=model_id,
+        feature_columns=FEATURE_COLUMNS,
+        feature_schema_version=SCHEMA_VERSION,
+        model_card=model_card,
+        evaluation=evaluation,
+        artifact_paths={},
+    )
+
+
 def _validate_ml_config(ml_config: Mapping[str, object]) -> None:
     if not isinstance(ml_config, Mapping):
         raise ValueError("ml_config must be an object.")
@@ -139,16 +285,9 @@ def _validate_ml_config(ml_config: Mapping[str, object]) -> None:
         raise ValueError("ml_config.model must be 'RandomForestClassifier'.")
 
     parameters = ml_config.get("parameters")
-    expected_parameters = {
-        "n_estimators": 300,
-        "max_depth": 8,
-        "min_samples_leaf": 2,
-        "class_weight": "balanced_subsample",
-        "random_state": 42,
-    }
-    if not isinstance(parameters, Mapping) or set(parameters) != set(expected_parameters):
+    if not isinstance(parameters, Mapping) or set(parameters) != set(_RF_PARAMETERS):
         raise ValueError("ml_config.parameters must contain exactly the PRD RF parameters.")
-    for name, expected in expected_parameters.items():
+    for name, expected in _RF_PARAMETERS.items():
         actual = parameters[name]
         if type(actual) is not type(expected) or actual != expected:
             raise ValueError(f"ml_config.parameters.{name} must be {expected!r}.")
@@ -165,6 +304,10 @@ def _validate_ml_config(ml_config: Mapping[str, object]) -> None:
         raise ValueError("ml_config.threshold_tie_break must be 'higher'.")
     if ml_config.get("feature_columns") != list(FEATURE_COLUMNS):
         raise ValueError("ml_config.feature_columns must match FEATURE_COLUMNS in order.")
+
+
+def _new_random_forest() -> RandomForestClassifier:
+    return RandomForestClassifier(**_RF_PARAMETERS)
 
 
 def _validate_split_dates(dataset: TemporalDataset) -> None:
@@ -204,6 +347,38 @@ def _validate_split_dates(dataset: TemporalDataset) -> None:
             raise ValueError(
                 f"dataset.rows[{index}] dates do not match the canonical PRD {split} period."
             )
+
+
+def _validate_observed_horizons(dataset: TemporalDataset) -> None:
+    period_quality = dataset.quality["periods"]
+    canonical_periods = {period.name: period for period in _CANONICAL_PERIODS}
+    for split in _DATE_VALIDATION_SPLITS:
+        observed_until = _parse_utc(
+            period_quality[split].get("observed_until"),
+            f"{split} observed_until",
+        )
+        if observed_until < canonical_periods[split].label_end:
+            raise ValueError(
+                f"{split} observed_until does not reach the canonical label_end."
+            )
+
+
+def _model_card_quality_metadata(quality: Mapping[str, object]) -> Row:
+    keys = ("source_file_version", "identity_map_version", "real_data_integration")
+    values = {
+        key: deepcopy(quality[key]) if key in quality else None
+        for key in keys
+    }
+    missing = [key for key, value in values.items() if value is None]
+    limitations = [
+        "contracts/types.py does not define these dataset.quality fields; "
+        "their shared contract remains an open dependency."
+    ]
+    if missing:
+        limitations.append(
+            f"dataset.quality does not provide values for: {', '.join(missing)}."
+        )
+    return {**values, "limitations": limitations}
 
 
 def _parse_utc(value: object, field: str) -> datetime:
@@ -287,12 +462,104 @@ def _select_threshold(
     return best_threshold, threshold_scores
 
 
-def _validation_warnings(labels: Sequence[int], predictions: Sequence[int]) -> tuple[str, ...]:
+def _classification_metrics(
+    labels: Sequence[int],
+    scores: Sequence[float],
+    threshold: float,
+    period: str,
+) -> tuple[Row, tuple[str, ...]]:
+    predictions = [int(score >= threshold) for score in scores]
+    metrics: Row = {
+        "threshold": threshold,
+        "precision": float(precision_score(labels, predictions, zero_division=0)),
+        "recall": float(recall_score(labels, predictions, zero_division=0)),
+        "f1": float(f1_score(labels, predictions, zero_division=0)),
+        "confusion_matrix": confusion_matrix(labels, predictions, labels=[0, 1]).tolist(),
+        "class_counts": {
+            "negative": sum(label == 0 for label in labels),
+            "positive": sum(label == 1 for label in labels),
+        },
+        "row_count": len(labels),
+    }
+    return metrics, _classification_warnings(labels, predictions, period)
+
+
+def _classification_warnings(
+    labels: Sequence[int],
+    predictions: Sequence[int],
+    period: str,
+) -> tuple[str, ...]:
     warnings = []
     if len(set(labels)) == 1:
-        warnings.append("Validation contains a single class.")
+        warnings.append(f"{period} contains a single class.")
     if not any(labels):
-        warnings.append("Validation contains no positive labels; recall is undefined.")
+        warnings.append(f"{period} contains no positive labels; recall is undefined.")
     if not any(predictions):
-        warnings.append("Validation predicts no positives; precision is undefined.")
+        warnings.append(f"{period} predicts no positives; precision is undefined.")
     return tuple(warnings)
+
+
+def _stable_model_id(
+    model: RandomForestClassifier,
+    fit_rows: Sequence[Row],
+    fit_features: Sequence[Sequence[float]],
+    fit_labels: Sequence[int],
+    threshold: float,
+    model_card: Row,
+) -> str:
+    fit_data = [
+        {
+            "split": row["split"],
+            "cutoff": row["cutoff"],
+            "u": row["u"],
+            "v": row["v"],
+            "y": label,
+            "features": list(features),
+        }
+        for row, features, label in zip(fit_rows, fit_features, fit_labels, strict=True)
+    ]
+    forest = []
+    for estimator in model.estimators_:
+        tree = estimator.tree_
+        forest.append(
+            {
+                "children_left": tree.children_left.tolist(),
+                "children_right": tree.children_right.tolist(),
+                "feature": tree.feature.tolist(),
+                "threshold": tree.threshold.tolist(),
+                "value": tree.value.tolist(),
+            }
+        )
+    trace = {
+        "parameters": model_card["parameters"],
+        "feature_columns": model_card["feature_columns"],
+        "feature_schema_version": model_card["feature_schema_version"],
+        "threshold": threshold,
+        "sampling": model_card["sampling"],
+        "source_metadata": {
+            split: model_card["source_metadata"][split]
+            for split in ("train_a", "train_b", "validation")
+        },
+        "quality_metadata": {
+            key: model_card[key]
+            for key in (
+                "source_file_version",
+                "identity_map_version",
+                "real_data_integration",
+            )
+        },
+        "package_versions": model_card["package_versions"],
+        "fit_data": fit_data,
+        "forest": forest,
+    }
+    serialized = json.dumps(
+        trace,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return f"devrescue-rf-{hashlib.sha256(serialized).hexdigest()[:20]}"
+
+
+def _utc_isoformat(value: datetime) -> str:
+    return value.isoformat().replace("+00:00", "Z")

@@ -8,14 +8,17 @@ from pathlib import Path
 import pytest
 from sklearn.ensemble import RandomForestClassifier
 
-from contracts.types import FEATURE_COLUMNS, TemporalDataset
+from contracts.types import FEATURE_COLUMNS, SCHEMA_VERSION, ModelBundle, TemporalDataset
 from devrescue.ml import training
+from devrescue.ml.sampling import sample_training_negatives
 from devrescue.ml.splits import validate_split_spec
 from devrescue.ml.training import (
     _positive_class_scores,
     _select_threshold,
+    _validate_observed_horizons,
     _validate_split_dates,
     fit_and_select_threshold,
+    refit_and_evaluate,
 )
 
 
@@ -33,7 +36,7 @@ def isoformat(value):
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def make_dataset(validation_labels=(1, 0, 1, 0)):
+def make_dataset(validation_labels=(1, 0, 1, 0), test_labels=(1, 0)):
     periods = {period.name: period for period in validate_split_spec(read_split_spec())}
     period_quality = {
         name: {
@@ -45,6 +48,7 @@ def make_dataset(validation_labels=(1, 0, 1, 0)):
                 "window_start": isoformat(period.feature_start),
                 "window_end": isoformat(period.cutoff),
             },
+            "observed_until": isoformat(period.label_end),
         }
         for name, period in periods.items()
     }
@@ -100,12 +104,16 @@ def make_dataset(validation_labels=(1, 0, 1, 0)):
                 0.85 if label == 1 else 0.15,
             )
         )
-    rows.extend(
-        [
-            row("test", "dev:x1", "dev:y1", 1, 0.95),
-            row("test", "dev:x2", "dev:y2", 0, 0.05),
-        ]
-    )
+    for index, label in enumerate(test_labels):
+        rows.append(
+            row(
+                "test",
+                f"dev:x{index + 1}",
+                f"dev:y{index + 1}",
+                label,
+                0.95 if index == 0 else 0.05,
+            )
+        )
     return TemporalDataset(
         rows=tuple(rows),
         feature_columns=FEATURE_COLUMNS,
@@ -187,6 +195,83 @@ def test_validation_full_distribution_metrics_and_confusion_matrix_are_returned(
         "threshold",
         "threshold_scores",
     }
+
+
+@pytest.mark.parametrize(
+    ("split", "short_value"),
+    [
+        ("train_a", "2013-12-31T23:59:59Z"),
+        ("train_b", "2014-06-30T23:59:59Z"),
+        ("validation", "2014-12-31T23:59:59Z"),
+    ],
+)
+@pytest.mark.parametrize("coverage", ["missing", "short"])
+def test_incomplete_tuning_horizon_is_rejected_before_rf_fit(
+    monkeypatch,
+    split,
+    short_value,
+    coverage,
+):
+    dataset = make_dataset()
+    quality = deepcopy(dataset.quality)
+    if coverage == "missing":
+        del quality["periods"][split]["observed_until"]
+    else:
+        quality["periods"][split]["observed_until"] = short_value
+    dataset = replace(dataset, quality=quality)
+
+    fit_calls = []
+    original_fit = RandomForestClassifier.fit
+
+    def record_fit(model, features, labels, *args, **kwargs):
+        fit_calls.append(model)
+        return original_fit(model, features, labels, *args, **kwargs)
+
+    monkeypatch.setattr(RandomForestClassifier, "fit", record_fit)
+    with pytest.raises(ValueError, match=f"{split} observed_until"):
+        fit_and_select_threshold(dataset, read_ml_config())
+
+    assert fit_calls == []
+
+
+def test_training_and_validation_observed_until_at_label_end_is_accepted():
+    dataset = make_dataset()
+
+    _validate_observed_horizons(dataset)
+    result = fit_and_select_threshold(dataset, read_ml_config())
+
+    assert isinstance(result.model, RandomForestClassifier)
+
+
+@pytest.mark.parametrize(
+    ("split", "observed_until"),
+    [
+        ("train_a", "2014-01-01T00:00:00"),
+        ("train_b", "2014-01-01T01:00:00+01:00"),
+        ("validation", "2015-01-01T00:00:00"),
+    ],
+)
+def test_non_utc_tuning_horizon_is_rejected_before_rf_fit(
+    monkeypatch,
+    split,
+    observed_until,
+):
+    dataset = make_dataset()
+    quality = deepcopy(dataset.quality)
+    quality["periods"][split]["observed_until"] = observed_until
+    dataset = replace(dataset, quality=quality)
+    fit_calls = []
+    original_fit = RandomForestClassifier.fit
+
+    def record_fit(model, features, labels, *args, **kwargs):
+        fit_calls.append(model)
+        return original_fit(model, features, labels, *args, **kwargs)
+
+    monkeypatch.setattr(RandomForestClassifier, "fit", record_fit)
+    with pytest.raises(ValueError, match=f"{split} observed_until"):
+        fit_and_select_threshold(dataset, read_ml_config())
+
+    assert fit_calls == []
 
 
 def test_test_labels_and_features_do_not_change_model_sampling_or_threshold():
@@ -406,3 +491,264 @@ def test_configuration_must_match_prd(field, value):
 
     with pytest.raises(ValueError, match="ml_config|must apply"):
         fit_and_select_threshold(make_dataset(), ml_config)
+
+
+def test_refit_fits_selected_training_plus_full_validation_and_returns_final_model(monkeypatch):
+    dataset = make_dataset()
+    ml_config = read_ml_config()
+    sampled = sample_training_negatives(dataset)
+    expected_rows = [
+        row for row in sampled.rows if row["split"] in {"train_a", "train_b"}
+    ] + [row for row in dataset.rows if row["split"] == "validation"]
+    expected_features = [
+        [row[feature] for feature in FEATURE_COLUMNS]
+        for row in expected_rows
+    ]
+    expected_labels = [row["y"] for row in expected_rows]
+
+    original_fit = RandomForestClassifier.fit
+    fit_calls = []
+
+    def record_fit(model, features, labels, *args, **kwargs):
+        fit_calls.append((model, [list(row) for row in features], list(labels)))
+        return original_fit(model, features, labels, *args, **kwargs)
+
+    monkeypatch.setattr(RandomForestClassifier, "fit", record_fit)
+    original_select = training.fit_and_select_threshold
+    selection_calls = []
+
+    def record_selection(value, config):
+        selection_calls.append(value)
+        return original_select(value, config)
+
+    monkeypatch.setattr(training, "fit_and_select_threshold", record_selection)
+    original_sampler = training.sample_training_negatives
+    sampling_calls = []
+
+    def record_sampling(value):
+        sampling_calls.append(value)
+        return original_sampler(value)
+
+    monkeypatch.setattr(training, "sample_training_negatives", record_sampling)
+
+    result = refit_and_evaluate(dataset, ml_config)
+
+    assert isinstance(result, ModelBundle)
+    assert len(selection_calls) == 1 and selection_calls[0] is dataset
+    assert len(sampling_calls) == 2 and all(value is dataset for value in sampling_calls)
+    assert len(fit_calls) == 2
+    assert result.model is fit_calls[-1][0]
+    assert result.model is not fit_calls[0][0]
+    assert fit_calls[-1][1] == expected_features
+    assert fit_calls[-1][2] == expected_labels
+    assert len(fit_calls[-1][1]) == len(expected_rows) == 16
+    assert result.model.n_features_in_ == len(FEATURE_COLUMNS)
+
+
+def test_refit_evaluation_and_model_card_follow_bundle_contract():
+    dataset = make_dataset()
+    result = refit_and_evaluate(dataset, read_ml_config())
+
+    assert result.feature_columns == FEATURE_COLUMNS
+    assert result.feature_schema_version == SCHEMA_VERSION
+    assert result.artifact_paths == {}
+    assert result.model_id.startswith("devrescue-rf-")
+    assert set(result.evaluation) == {"validation", "test"}
+    assert result.evaluation["validation"]["row_count"] == 4
+    assert result.evaluation["validation"]["period"] == "validation"
+    assert result.evaluation["test"]["row_count"] == 2
+    assert result.evaluation["test"]["class_counts"] == {"negative": 1, "positive": 1}
+    test_rows = [row for row in dataset.rows if row["split"] == "test"]
+    test_features = [
+        [row[feature] for feature in FEATURE_COLUMNS]
+        for row in test_rows
+    ]
+    test_labels = [row["y"] for row in test_rows]
+    test_scores = _positive_class_scores(result.model, test_features)
+    test_threshold = result.evaluation["test"]["threshold"]
+    test_predictions = [int(score >= test_threshold) for score in test_scores]
+    expected_confusion = [
+        [
+            sum(label == actual and prediction == predicted for label, prediction in zip(
+                test_labels, test_predictions, strict=True
+            ))
+            for predicted in (0, 1)
+        ]
+        for actual in (0, 1)
+    ]
+    assert result.evaluation["test"]["confusion_matrix"] == expected_confusion
+    assert result.evaluation["test"]["period"] == "test"
+    assert result.evaluation["test"]["cutoff"] == "2015-01-01T00:00:00Z"
+    assert result.evaluation["test"]["label_end"] == "2015-07-01T00:00:00Z"
+    assert result.model_card["final_refit_periods"] == [
+        "train_a",
+        "train_b",
+        "validation",
+    ]
+    assert result.model_card["final_fit_class_counts"] == {
+        "negative": 12,
+        "positive": 4,
+        "total": 16,
+    }
+    assert result.model_card["feature_columns"] == list(FEATURE_COLUMNS)
+    assert result.model_card["feature_schema_version"] == SCHEMA_VERSION
+    assert result.model_card["seed"] == 42
+    assert result.model_card["sampling"]["seed"] == 42
+    assert result.model_card["sampling"]["training_class_counts_before"] == {
+        "positive": 2,
+        "negative": 12,
+        "total": 14,
+    }
+    assert result.model_card["identity_map_version"] is None
+    assert result.model_card["source_file_version"] is None
+    assert result.model_card["real_data_integration"] is None
+    assert any("open dependency" in message for message in result.model_card["limitations"])
+    assert result.model_card["probability_calibration"] == "uncalibrated"
+    assert result.model_card["source_metadata"]["train_a"] == dataset.quality["periods"]["train_a"]["metadata"]
+    assert set(result.model_card["package_versions"]) == {
+        "python",
+        "numpy",
+        "scikit-learn",
+        "scipy",
+    }
+
+
+def test_explicit_dataset_quality_versions_and_integration_are_preserved():
+    dataset = make_dataset()
+    quality = deepcopy(dataset.quality)
+    quality.update(
+        {
+            "source_file_version": "archive-v2",
+            "identity_map_version": "identity-map-v7",
+            "real_data_integration": {"status": "completed", "provider": "test-provider"},
+        }
+    )
+    dataset = replace(dataset, quality=quality)
+
+    result = refit_and_evaluate(dataset, read_ml_config())
+
+    assert result.model_card["source_file_version"] == "archive-v2"
+    assert result.model_card["identity_map_version"] == "identity-map-v7"
+    assert result.model_card["real_data_integration"] == {
+        "status": "completed",
+        "provider": "test-provider",
+    }
+
+
+def test_test_label_changes_only_test_evaluation_not_threshold_or_final_model():
+    original = make_dataset()
+    changed = make_dataset(test_labels=(0, 0))
+
+    first = refit_and_evaluate(original, read_ml_config())
+    second = refit_and_evaluate(changed, read_ml_config())
+
+    assert first.model_id == second.model_id
+    assert first.model_card == second.model_card
+    assert first.evaluation["validation"] == second.evaluation["validation"]
+    assert first.evaluation["test"] != second.evaluation["test"]
+    assert first.evaluation["test"]["class_counts"] == {"negative": 1, "positive": 1}
+    assert second.evaluation["test"]["class_counts"] == {"negative": 2, "positive": 0}
+    probe = [[0.25] * len(FEATURE_COLUMNS), [0.75] * len(FEATURE_COLUMNS)]
+    assert first.model.predict_proba(probe) == pytest.approx(second.model.predict_proba(probe))
+
+
+def test_refit_is_repeatable_and_does_not_mutate_input():
+    dataset = make_dataset()
+    original = deepcopy(dataset)
+
+    first = refit_and_evaluate(dataset, read_ml_config())
+    second = refit_and_evaluate(dataset, read_ml_config())
+
+    assert dataset == original
+    assert first.model_id == second.model_id
+    assert first.evaluation == second.evaluation
+    probe = [[0.4] * len(FEATURE_COLUMNS)]
+    assert first.model.predict_proba(probe) == pytest.approx(second.model.predict_proba(probe))
+
+
+def test_empty_test_split_is_rejected():
+    dataset = make_dataset()
+    rows = tuple(row for row in dataset.rows if row["split"] != "test")
+
+    with pytest.raises(ValueError, match="test split is empty"):
+        refit_and_evaluate(replace(dataset, rows=rows), read_ml_config())
+
+
+@pytest.mark.parametrize("observed_until", [None, "2015-06-30T23:59:59Z"])
+def test_incomplete_or_unknown_test_observation_horizon_is_rejected(observed_until):
+    dataset = make_dataset()
+    quality = deepcopy(dataset.quality)
+    if observed_until is None:
+        del quality["periods"]["test"]["observed_until"]
+    else:
+        quality["periods"]["test"]["observed_until"] = observed_until
+
+    with pytest.raises(ValueError, match="test observed_until|does not reach"):
+        refit_and_evaluate(replace(dataset, quality=quality), read_ml_config())
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("cutoff", "2015-01-02T00:00:00Z"),
+        ("label_end", "2015-07-02T00:00:00Z"),
+    ],
+)
+def test_noncanonical_test_period_dates_are_rejected(field, value):
+    dataset = make_dataset()
+    rows = [dict(row) for row in dataset.rows]
+    selected = next(index for index, row in enumerate(rows) if row["split"] == "test")
+    rows[selected][field] = value
+
+    with pytest.raises(ValueError, match="canonical test period"):
+        refit_and_evaluate(replace(dataset, rows=tuple(rows)), read_ml_config())
+
+
+@pytest.mark.parametrize(
+    ("feature", "value"),
+    [("jaccard", math.nan), ("degree_max", None)],
+)
+def test_invalid_test_features_are_rejected(feature, value):
+    dataset = make_dataset()
+    rows = [dict(row) for row in dataset.rows]
+    selected = next(index for index, row in enumerate(rows) if row["split"] == "test")
+    rows[selected][feature] = value
+
+    with pytest.raises(ValueError, match=f"test row 0 feature '{feature}'"):
+        refit_and_evaluate(replace(dataset, rows=tuple(rows)), read_ml_config())
+
+
+@pytest.mark.parametrize("label", [True, False, 2, 1.0])
+def test_invalid_test_labels_are_rejected(label):
+    dataset = make_dataset()
+    rows = [dict(row) for row in dataset.rows]
+    selected = next(index for index, row in enumerate(rows) if row["split"] == "test")
+    rows[selected]["y"] = label
+
+    with pytest.raises(ValueError, match="test row 0 y must be integer 0 or 1"):
+        refit_and_evaluate(replace(dataset, rows=tuple(rows)), read_ml_config())
+
+
+def test_single_class_test_has_explicit_warning():
+    result = refit_and_evaluate(
+        make_dataset(test_labels=(0, 0)),
+        read_ml_config(),
+    )
+
+    assert any("single class" in warning for warning in result.evaluation["test"]["warnings"])
+    assert any("no positive labels" in warning for warning in result.evaluation["test"]["warnings"])
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("final_refit", ["train_a", "validation"]),
+        ("test_usage", "evaluate_more_than_once"),
+    ],
+)
+def test_refit_requires_frozen_configuration(field, value):
+    ml_config = read_ml_config()
+    ml_config[field] = value
+
+    with pytest.raises(ValueError, match="ml_config"):
+        refit_and_evaluate(make_dataset(), ml_config)
