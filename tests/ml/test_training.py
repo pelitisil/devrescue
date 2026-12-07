@@ -9,7 +9,9 @@ import pytest
 from sklearn.ensemble import RandomForestClassifier
 
 from contracts.types import FEATURE_COLUMNS, SCHEMA_VERSION, ModelBundle, TemporalDataset
+from devrescue.config import ProjectConfig
 from devrescue.ml import training
+from devrescue.ml.artifacts import load_model_bundle
 from devrescue.ml.sampling import sample_training_negatives
 from devrescue.ml.splits import validate_split_spec
 from devrescue.ml.training import (
@@ -752,3 +754,113 @@ def test_refit_requires_frozen_configuration(field, value):
 
     with pytest.raises(ValueError, match="ml_config"):
         refit_and_evaluate(make_dataset(), ml_config)
+
+
+def make_project_config(root):
+    config_directory = root / "config"
+    config_directory.mkdir(parents=True, exist_ok=True)
+    (config_directory / "ml.json").write_text(
+        json.dumps(read_ml_config()),
+        encoding="utf-8",
+    )
+    return ProjectConfig(
+        path=config_directory / "default.json",
+        root=root,
+        values={"model_path": "artifacts/ml/evaluation_model.joblib"},
+    )
+
+
+def test_main_entry_reads_config_calls_refit_once_and_saves_resolved_path(
+    tmp_path,
+    monkeypatch,
+):
+    config = make_project_config(tmp_path)
+    dataset = make_dataset()
+    bundle = object()
+    calls = {"refit": [], "save": []}
+
+    def fake_refit(value, ml_config):
+        calls["refit"].append((value, ml_config))
+        return bundle
+
+    def fake_save(value, model_path):
+        calls["save"].append((value, model_path))
+        return value
+
+    monkeypatch.setattr(training, "refit_and_evaluate", fake_refit)
+    monkeypatch.setattr(training, "save_model_bundle", fake_save)
+
+    result = training.train_and_evaluate(dataset, config)
+
+    assert result is bundle
+    assert len(calls["refit"]) == 1
+    assert calls["refit"][0][0] is dataset
+    assert calls["refit"][0][1] == read_ml_config()
+    assert calls["save"] == [
+        (bundle, config.resolve("model_path"))
+    ]
+
+
+def test_main_entry_rejects_existing_output_before_refit(tmp_path, monkeypatch):
+    config = make_project_config(tmp_path)
+    output = config.resolve("model_path")
+    output.parent.mkdir(parents=True)
+    (output.parent / "evaluation.json").write_text("existing", encoding="utf-8")
+    calls = []
+
+    def unexpected_refit(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise AssertionError("existing outputs must prevent refit")
+
+    monkeypatch.setattr(training, "refit_and_evaluate", unexpected_refit)
+
+    with pytest.raises(FileExistsError, match="already exists"):
+        training.train_and_evaluate(make_dataset(), config)
+
+    assert calls == []
+
+
+def test_main_entry_validates_ml_configuration_before_refit(tmp_path, monkeypatch):
+    config = make_project_config(tmp_path)
+    ml_config_path = config.root / "config" / "ml.json"
+    ml_config = read_ml_config()
+    ml_config["final_refit"] = ["train_a", "validation"]
+    ml_config_path.write_text(json.dumps(ml_config), encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(
+        training,
+        "refit_and_evaluate",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+
+    with pytest.raises(ValueError, match="final_refit"):
+        training.train_and_evaluate(make_dataset(), config)
+
+    assert calls == []
+
+
+def test_main_entry_trains_saves_and_reloads_real_bundle_in_temporary_paths(tmp_path):
+    config = make_project_config(tmp_path)
+    dataset = make_dataset()
+    original_dataset = deepcopy(dataset)
+
+    saved = training.train_and_evaluate(dataset, config)
+    loaded = load_model_bundle(saved.artifact_paths["evaluation_model"])
+
+    assert dataset == original_dataset
+    assert set(saved.artifact_paths) == {
+        "evaluation_model",
+        "model_card",
+        "evaluation",
+        "feature_columns",
+    }
+    assert all(path.is_file() for path in saved.artifact_paths.values())
+    assert loaded.model_id == saved.model_id
+    assert loaded.feature_columns == saved.feature_columns == FEATURE_COLUMNS
+    assert loaded.feature_schema_version == saved.feature_schema_version == SCHEMA_VERSION
+    assert loaded.model_card == saved.model_card
+    assert loaded.evaluation == saved.evaluation
+    probe = [[0.25] * len(FEATURE_COLUMNS), [0.75] * len(FEATURE_COLUMNS)]
+    assert loaded.model.predict_proba(probe) == pytest.approx(
+        saved.model.predict_proba(probe)
+    )

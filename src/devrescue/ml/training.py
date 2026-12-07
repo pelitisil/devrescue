@@ -15,7 +15,7 @@ from sklearn.metrics import confusion_matrix, f1_score, precision_score, recall_
 
 from contracts.types import FEATURE_COLUMNS, SCHEMA_VERSION, ModelBundle, Row, TemporalDataset
 from devrescue.config import ConfigError, ProjectConfig, parse_utc
-from devrescue.errors import ModuleNotReady
+from devrescue.ml.artifacts import assert_artifact_paths_available, save_model_bundle
 from devrescue.ml.sampling import sample_training_negatives
 from devrescue.ml.splits import canonical_split_periods
 
@@ -44,8 +44,22 @@ class TrainingResult:
 
 
 def train_and_evaluate(dataset: TemporalDataset, config: ProjectConfig) -> ModelBundle:
-    """Tek RF, validation eşiği ve kilitli 2015 testi. Testle ayar yapılmaz."""
-    raise ModuleNotReady("train_and_evaluate", "Kişi 3 — Nisanur Gören")
+    if not isinstance(config, ProjectConfig):
+        raise ValueError("config must be a ProjectConfig.")
+    ml_config_path = config.root / "config" / "ml.json"
+    try:
+        ml_config = json.loads(ml_config_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ConfigError(f"ML yapılandırması okunamadı: {ml_config_path}") from error
+    if not isinstance(ml_config, dict):
+        raise ConfigError("config/ml.json must contain a JSON object.")
+
+    _validate_ml_config(ml_config)
+    _validate_refit_config(ml_config)
+    model_path = config.resolve("model_path")
+    assert_artifact_paths_available(model_path)
+    bundle = refit_and_evaluate(dataset, ml_config)
+    return save_model_bundle(bundle, model_path)
 
 
 def fit_and_select_threshold(
@@ -128,12 +142,7 @@ def refit_and_evaluate(
     ml_config: Mapping[str, object],
 ) -> ModelBundle:
     _validate_ml_config(ml_config)
-    if ml_config.get("final_refit") != ["train_a", "train_b", "validation"]:
-        raise ValueError("ml_config.final_refit must be ['train_a', 'train_b', 'validation'].")
-    if ml_config.get("test_usage") != "evaluate_once_after_freeze":
-        raise ValueError(
-            "ml_config.test_usage must be 'evaluate_once_after_freeze'."
-        )
+    _validate_refit_config(ml_config)
 
     selection = fit_and_select_threshold(dataset, ml_config)
     canonical_periods = {period.name: period for period in _CANONICAL_PERIODS}
@@ -304,6 +313,15 @@ def _validate_ml_config(ml_config: Mapping[str, object]) -> None:
         raise ValueError("ml_config.threshold_tie_break must be 'higher'.")
     if ml_config.get("feature_columns") != list(FEATURE_COLUMNS):
         raise ValueError("ml_config.feature_columns must match FEATURE_COLUMNS in order.")
+
+
+def _validate_refit_config(ml_config: Mapping[str, object]) -> None:
+    if ml_config.get("final_refit") != ["train_a", "train_b", "validation"]:
+        raise ValueError("ml_config.final_refit must be ['train_a', 'train_b', 'validation'].")
+    if ml_config.get("test_usage") != "evaluate_once_after_freeze":
+        raise ValueError(
+            "ml_config.test_usage must be 'evaluate_once_after_freeze'."
+        )
 
 
 def _new_random_forest() -> RandomForestClassifier:
