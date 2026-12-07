@@ -1,0 +1,101 @@
+{
+  "schema_version": 3,
+  "dataset": {
+    "name": "SNet",
+    "title": "Measuring Software Resilience Using Socially Aware Truck Factor Estimation - Dataset",
+    "zenodo_record_id": 15223467,
+    "url": "https://zenodo.org/records/15223467",
+    "doi": "10.5281/zenodo.15223467",
+    "license": "CC-BY-4.0",
+    "publication_date": "2025-04-15",
+    "version": null
+  },
+  "analysis_cutoff": "2015-08-06T00:00:00Z",
+  "archive": {
+    "filename": "dataset.zip",
+    "local_path": "data/raw/dataset.zip",
+    "size_bytes": 169881076,
+    "published_checksum": {
+      "algorithm": "md5",
+      "value": "1a03c3add64b87e293cffe504ffa857e"
+    },
+    "calculated_md5": "1a03c3add64b87e293cffe504ffa857e",
+    "calculated_sha256": "2c5c434d25a13f2e3944460c56ef2f6f92c95c8cb717396a6707ceadfc172d65"
+  },
+  "extracted_files": [
+    {
+      "local_path": "data/raw/ReactiveX-RxJava.json",
+      "archive_path": "dataset/output/ReactiveX-RxJava.json",
+      "size_bytes": 31323477,
+      "sha256": "26ee30127519346a8b1e1530a5227e341ce3a395d8e4515492db7408d396d10c",
+      "role": "primary_event_source"
+    },
+    {
+      "local_path": "data/raw/truck_factors.json",
+      "archive_path": "dataset/truck_factors.json",
+      "size_bytes": 6530,
+      "sha256": "03ab8bd83e57372fe80a791f01d29f657e0a26d4ac76dca3c8d0932fb87c4b8b",
+      "role": "repository_level_reference"
+    }
+  ],
+  "verification": {
+    "metadata_source": "previously_downloaded_zenodo_metadata",
+    "metadata_path": "data/raw/zenodo_metadata.json",
+    "metadata_size_bytes": 4687,
+    "metadata_sha256": "1e4637d7dee50e68784c38f0fd8f1e191b9de9cd926a5563943c10642dec17fa",
+    "live_zenodo_http_status": 429,
+    "archive_size_and_md5_match_metadata": true,
+    "extracted_sha256_matches_archive_members": true,
+    "method": "Hash the archive and extracted files as bytes. Compare archive size and MD5 to the saved Zenodo metadata and independently hash the two ZIP members.",
+    "limitation": "The live record could not be rechecked. The publisher checksum is MD5 as recorded in the saved metadata. SHA256 values are calculated locally."
+  },
+  "transformations": {
+    "source_encoding": "UTF-8",
+    "required_root_lists": [
+      "prs",
+      "commits",
+      "issues"
+    ],
+    "social_collection": "prs[].comments[]",
+    "pr_id_source": "prs[].id",
+    "pr_id_type": "string",
+    "comment_kind": "issue_comment",
+    "comment_event_id_format": "issue_comment:<source_comment_id>",
+    "comment_time_source": "prs[].comments[].created_at",
+    "commit_file_collection": "commits[].changes[]",
+    "commit_time_source": "commits[].committer_date",
+    "commit_time_fallback": null,
+    "pr_commit_link_collection": "prs[].commits[]",
+    "pr_commit_link_role": "separate_source_relationship_for_future_identity_evidence",
+    "timezone": "UTC",
+    "historical_cutoff_inclusive": false,
+    "raw_reader_applies_cutoff": false,
+    "raw_reader_applies_social_filters": false,
+    "canonical_developer_id_format": "dev:<lowercase_login>",
+    "file_row_representation": "source_inputs_pending_shared_mapping",
+    "raw_path_rule": "preserve_original_commits_changes_file",
+    "current_raw_reader_path_field": "source_file",
+    "raw_commit_files_transfer_complete": false,
+    "rename_parser_owner": "person_2:src/devrescue/data/technical.py",
+    "technical_evidence_cutoff_inclusive": false,
+    "previous_path_status": "pending_shared_approval_for_unparsed_rename",
+    "unproven_change_type_preference": null,
+    "change_type_compatibility_status": "pending_shared_contract_and_technical_consumer_validation",
+    "pending_file_fields": [
+      "raw_author_key",
+      "previous_path",
+      "change_type"
+    ]
+  },
+  "raw_counts": {
+    "commits": 3015,
+    "pull_requests": 1469,
+    "issues": 1044,
+    "pr_comments": 5645,
+    "pr_reviews": 0,
+    "pr_commit_records": 3825,
+    "commit_file_rows": 12716,
+    "pr_commit_file_rows": 24787,
+    "issue_comments": 6435
+  }
+}
