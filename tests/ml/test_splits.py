@@ -7,7 +7,11 @@ from pathlib import Path
 import pytest
 
 from devrescue.config import ConfigError
-from devrescue.ml.splits import SplitPeriod, validate_split_spec
+from devrescue.ml.splits import (
+    SplitPeriod,
+    canonical_split_periods,
+    validate_split_spec,
+)
 
 _EXPECTED = (
     SplitPeriod(
@@ -44,6 +48,10 @@ def read_split_spec():
 
 def test_repository_split_config_matches_prd_periods():
     assert validate_split_spec(read_split_spec()) == _EXPECTED
+
+
+def test_canonical_periods_match_validated_repository_split_config():
+    assert canonical_split_periods() == validate_split_spec(read_split_spec())
 
 
 def test_input_order_does_not_change_return_order():
