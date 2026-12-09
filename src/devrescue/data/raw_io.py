@@ -8,6 +8,7 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from contracts.types import CleanEventBundle, ErrorCode
 from devrescue.config import ProjectConfig
@@ -27,11 +28,21 @@ class RawComment:
 
 
 @dataclass(frozen=True)
+class SourceAccountId:
+    """Archived profile field and its JSON path, with no historical availability claim."""
+
+    value: int | None
+    source_path: str
+    status: Literal["valid", "missing", "null", "invalid"]
+
+
+@dataclass(frozen=True)
 class PullRequestOwner:
     pr_id: str
     raw_author_key: str
     created_at: datetime
     source_path: str
+    github_account_id: SourceAccountId | None = None
 
 
 @dataclass(frozen=True)
@@ -40,6 +51,7 @@ class CommenterObservation:
     raw_author_key: str
     created_at: datetime
     source_path: str
+    github_account_id: SourceAccountId | None = None
 
 
 @dataclass(frozen=True)
@@ -183,7 +195,9 @@ def is_source_login(value: object) -> bool:
     if not isinstance(value, str):
         return False
     account = value.removesuffix("[bot]")
-    return len(account) <= 39 and re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", account) is not None
+    return (
+        len(account) <= 39 and re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", account) is not None
+    )
 
 
 def _login(record: dict, field: str) -> str:
@@ -193,6 +207,18 @@ def _login(record: dict, field: str) -> str:
         if is_source_login(username):
             return f"login:{username}"
     raise InvalidRecord(f"invalid_{field}_username")
+
+
+def _account_id(profile: dict, profile_path: str) -> SourceAccountId:
+    source_path = f"{profile_path}.id"
+    if "id" not in profile:
+        return SourceAccountId(None, source_path, "missing")
+    value = profile["id"]
+    if value is None:
+        return SourceAccountId(None, source_path, "null")
+    if type(value) is int and value > 0:
+        return SourceAccountId(value, source_path, "valid")
+    return SourceAccountId(None, source_path, "invalid")
 
 
 def _children(
@@ -290,9 +316,16 @@ def read_raw_input(path: Path) -> RawInput:
             except InvalidRecord as exc:
                 quarantine.append(RejectedRecord(f"{pr_path}.created_at", str(exc)))
             else:
-                pr_owners.append(PullRequestOwner(
-                    pr_id, owner_key, owner_created_at, f"{pr_path}.created_by"
-                ))
+                owner_path = f"{pr_path}.created_by"
+                pr_owners.append(
+                    PullRequestOwner(
+                        pr_id,
+                        owner_key,
+                        owner_created_at,
+                        owner_path,
+                        github_account_id=_account_id(pr["created_by"], owner_path),
+                    )
+                )
 
         for index, value in enumerate(comment_values):
             source_path = f"{pr_path}.comments[{index}]"
@@ -301,21 +334,29 @@ def read_raw_input(path: Path) -> RawInput:
                 source_id = _integer(comment, "id", minimum=1)
                 commenter_key = _login(comment, "author")
                 created_at = _utc(comment, "created_at")
-                commenters.append(CommenterObservation(
-                    source_id, commenter_key, created_at, source_path
-                ))
+                commenters.append(
+                    CommenterObservation(
+                        source_id,
+                        commenter_key,
+                        created_at,
+                        source_path,
+                        github_account_id=_account_id(comment["author"], f"{source_path}.author"),
+                    )
+                )
                 if parent_reason is not None:
                     raise InvalidRecord(parent_reason)
-                comments.append(RawComment(
-                    event_id=f"issue_comment:{source_id}",
-                    pr_id=pr_id,
-                    raw_commenter_key=commenter_key,
-                    raw_author_key=owner_key,
-                    created_at=created_at,
-                    comment_kind="issue_comment",
-                    source_comment_id=source_id,
-                    source_path=source_path,
-                ))
+                comments.append(
+                    RawComment(
+                        event_id=f"issue_comment:{source_id}",
+                        pr_id=pr_id,
+                        raw_commenter_key=commenter_key,
+                        raw_author_key=owner_key,
+                        created_at=created_at,
+                        comment_kind="issue_comment",
+                        source_comment_id=source_id,
+                        source_path=source_path,
+                    )
+                )
             except InvalidRecord as exc:
                 quarantine.append(_rejected_comment(value, source_path, parent_reason or str(exc)))
 
@@ -331,9 +372,9 @@ def read_raw_input(path: Path) -> RawInput:
                 email = _string(commit, "author_email")
                 authors.add((name, email))
                 if pr_id is not None:
-                    local_links.append(PullRequestCommitLink(
-                        pr_id, owner_key, sha, name, email, source_path
-                    ))
+                    local_links.append(
+                        PullRequestCommitLink(pr_id, owner_key, sha, name, email, source_path)
+                    )
             except InvalidRecord as exc:
                 complete = False
                 quarantine.append(RejectedRecord(source_path, str(exc)))
@@ -375,16 +416,18 @@ def read_raw_input(path: Path) -> RawInput:
             source_path = f"{commit_path}.changes[{index}]"
             try:
                 change = _object(value)
-                commit_file_inputs.append(CommitFileInput(
-                    commit_sha=commit_sha,
-                    committed_at=committed_at,
-                    author_name=author_name,
-                    author_email=author_email,
-                    source_file=_string(change, "file"),
-                    addition_count=_integer(change, "addition_count"),
-                    deletion_count=_integer(change, "deletion_count"),
-                    source_path=source_path,
-                ))
+                commit_file_inputs.append(
+                    CommitFileInput(
+                        commit_sha=commit_sha,
+                        committed_at=committed_at,
+                        author_name=author_name,
+                        author_email=author_email,
+                        source_file=_string(change, "file"),
+                        addition_count=_integer(change, "addition_count"),
+                        deletion_count=_integer(change, "deletion_count"),
+                        source_path=source_path,
+                    )
+                )
             except InvalidRecord as exc:
                 quarantine.append(RejectedRecord(source_path, str(exc)))
 
