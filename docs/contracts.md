@@ -41,3 +41,22 @@ Mevcut tarihsel sosyal bağda RF çağrılmaz; eski bağ son altı ay sessiz diy
 Veri gerçek SNet şeması incelenmeden ham alan adları varsayılamaz. Metadata
 özetleri, model sürümü ve dönemler sonuçlarla taşınır. `evaluation` geçmiş test
 kesimindedir; UI'daki C ile eşit olmak zorunda değildir.
+
+## Kimlik politikası ve SHA provenans sözleşmesi (2026-12-09)
+
+- **Ortak geliştirici anahtarı (`developer_id`):** Tüm grafik, ML, analiz, risk ve öneri
+  yüzeylerinde kanonik anahtar `dev:<login>` (küçük harf) olarak korunur (`schema_version=3`).
+  Sayısal GitHub hesap kimliği (`github_user_id`), sosyal okuyucuda (`created_by.id`,
+  `comments[].author.id`) ve SHA referansında kaynak konumuyla taşınır; aynı `github_user_id`'ye
+  sahip kayıtlar (kullanıcı adı değişmiş olsa bile) tek bir kanonik `dev:<login>` altında birleştirilir.
+- **Birebir SHA eşlemesi ve karantina:** Teknik commit eşlemesi yalnızca sabit SHA v1 referansı
+  üzerinden birebir `commit_sha` ile yapılır. Aynı ad/e-posta başka commit'lere yayılmaz.
+  Eşleşmeyen ve çakışan kayıtlar karantinada ve `quality` raporunda neden koduyla kalır;
+  sosyal ağ düğümleri teknik eşleme eksikliği nedeniyle silinmez.
+- **Politika ayrımı (yapay tarih yok):**
+  - `strict_historical`: Yalnızca kesim öncesi gözlenen tarihsel kanıtlar (olaylar, aktivite ve rename sınırları).
+  - `retrospective_sha_standardization`: Gözlem tarihinde sabitlenen SHA v1 referansıyla geriye dönük kimlik standardizasyonu; yapay `available_at` üretilmez.
+- **Aşağı akışa taşınan provenans alanları (`quality` / `model_card` / UI):**
+  `identity_policy`, `sha_reference_version`, `sha_reference_manifest_hash`, `observed_until`
+  ve modül/dönem bazlı eşleşmeyen katkı kapsam uyarıları ML değerlendirme ve arayüz katmanlarına
+  eksiksiz aktarılır. RF modeli, 6 özellik ve 6 aylık dönemler değişmez.
