@@ -33,9 +33,11 @@ olursa okuyucu kaynak konumunu ve nedenini karantinaya kaydeder.
 | `prs[].id` | Pozitif tamsayı | `pr_id = str(id)`. Gözlenen 1.469 değer tekil. |
 | `prs[].number` | Tamsayı | Depo içi PR numarası, 1.469 değer tekil. Kimlik üretiminde kullanılmaz. |
 | `prs[].created_by.username` | Boş olmayan dize | `raw_author_key = login:<username>`. Özgün login yazımı korunur. |
+| `prs[].created_by.id` | Pozitif tamsayı | `PullRequestOwner.github_account_id` içinde arşiv hesap ID’si ve alanın JSON yolu. |
 | `prs[].comments[].id` | Pozitif tamsayı | `event_id = issue_comment:<id>`. Kaynak ID de ayrı tutulur. 5.645 değer tekil. |
 | `prs[].comments` | Nesne listesi | Koleksiyondan `comment_kind = issue_comment` türetilir. |
 | `prs[].comments[].author.username` | Boş olmayan dize | `raw_commenter_key = login:<username>`. |
+| `prs[].comments[].author.id` | Pozitif tamsayı | `CommenterObservation.github_account_id` içinde arşiv hesap ID’si ve alanın JSON yolu. |
 | `prs[].comments[].created_at` | Tarih dizesi | `created_at`. UTC’ye çevrilir. |
 | `prs[].created_at` | Tarih dizesi | PR açılış zamanı. Yorum olay zamanı ve V1 kimlik kanıt zamanı için kullanılmaz. |
 | Kaynak dosya ve liste konumları | Türetilmiş dize | Sonuçtaki kaynak dosya ve sıfır tabanlı JSON yolu, örneğin `$.prs[0].comments[1]`. |
@@ -52,7 +54,14 @@ alanı dizedir. Bu alanlar V1 olay dönüşümünde kullanılmaz.
 (gözlenen değer `null`) taşır. PR sahibi `name` ve `email` alanları sırasıyla
 40 ve 1.147 kayıtta, PR yorumcusu profillerinde 242 ve 3.507 kayıtta `null`.
 Loginlerin dolu olması nedeniyle profil alanlarındaki bu eksikler ham yorum olayını
-engellemez. V1 profil verilerinden yalnız `username` kullanır.
+engellemez. Sosyal olay ve strict kimlik çözümlemesi `username` kullanmaya devam eder.
+
+Ham hesap gözlemi, `value`, `source_path` ve `status` alanlarını taşır.
+Eksik, null ve geçersiz ID durumları sırasıyla `missing`, `null` ve `invalid` olarak
+kaydedilir. Bu üç durumda `value` boştur ve olay karantinası tetiklenmez.
+Geçerli profil ID’si `valid` durumuyla saklanır. Özgün login, gözlemin
+`raw_author_key` alanında kalır. PR sahibinin ID’si her yorumda tekrar saklanmaz.
+Arşiv profilindeki ID için tarihsel `available_at` türetilmez.
 
 ## Commit ve dosya değişikliği alanları
 

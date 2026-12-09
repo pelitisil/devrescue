@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from devrescue.data.raw_io import RawInputError, load_events, read_raw_input
+from devrescue.data.asof import prepare_social_from_raw
+from devrescue.data.raw_io import RawInputError, SourceAccountId, load_events, read_raw_input
 from devrescue.errors import ModuleNotReady
 
 if TYPE_CHECKING:
@@ -25,30 +26,38 @@ def source_data() -> dict:
     author = {"author_name": "Commit Author", "author_email": "author@example.invalid"}
     return {
         "issues": [{"comments": [{"id": 999}]}],
-        "prs": [{
-            "id": 23,
-            "number": 91,
-            "created_by": {"username": "Owner"},
-            "created_at": "2015-01-01T00:00:00Z",
-            "comments": [{
-                "id": 42,
-                "author": {"username": "Commenter"},
-                "created_at": "2015-08-06T03:00:00+03:00",
-            }],
-            "commits": [{"commit_hash": "nested-sha", **author}],
-            "reviews": [],
-        }],
-        "commits": [{
-            "commit_hash": "root-sha",
-            "author_date": "2015-08-04T00:00:00Z",
-            "committer_date": "2015-08-05T22:00:00-02:00",
-            **author,
-            "changes": [{
-                "file": "src/{old => new}/File.java",
-                "addition_count": 1,
-                "deletion_count": 0,
-            }],
-        }],
+        "prs": [
+            {
+                "id": 23,
+                "number": 91,
+                "created_by": {"username": "Owner"},
+                "created_at": "2015-01-01T00:00:00Z",
+                "comments": [
+                    {
+                        "id": 42,
+                        "author": {"username": "Commenter"},
+                        "created_at": "2015-08-06T03:00:00+03:00",
+                    }
+                ],
+                "commits": [{"commit_hash": "nested-sha", **author}],
+                "reviews": [],
+            }
+        ],
+        "commits": [
+            {
+                "commit_hash": "root-sha",
+                "author_date": "2015-08-04T00:00:00Z",
+                "committer_date": "2015-08-05T22:00:00-02:00",
+                **author,
+                "changes": [
+                    {
+                        "file": "src/{old => new}/File.java",
+                        "addition_count": 1,
+                        "deletion_count": 0,
+                    }
+                ],
+            }
+        ],
     }
 
 
@@ -130,16 +139,20 @@ def test_missing_source_file(tmp_path: Path):
 
 def test_partial_input_keeps_valid_siblings(tmp_path: Path, source_data: dict):
     comments = source_data["prs"][0]["comments"]
-    comments.extend([
-        {"id": 43, "author": {"username": "Other"}},
-        None,
-        {**comments[0], "id": 44, "created_at": "2015-08-06T00:00:00"},
-    ])
+    comments.extend(
+        [
+            {"id": 43, "author": {"username": "Other"}},
+            None,
+            {**comments[0], "id": 44, "created_at": "2015-08-06T00:00:00"},
+        ]
+    )
     source_data["prs"].append({**source_data["prs"][0], "created_by": None, "comments": []})
-    source_data["commits"][0]["changes"].append({
-        "addition_count": 1,
-        "deletion_count": 2,
-    })
+    source_data["commits"][0]["changes"].append(
+        {
+            "addition_count": 1,
+            "deletion_count": 2,
+        }
+    )
 
     result = read_raw_input(_write_json(tmp_path / "source.json", source_data))
 
@@ -224,7 +237,8 @@ def test_bad_changes_collection_is_quarantined(tmp_path, source_data, missing):
     assert not result.commit_file_inputs
     (record,) = result.quarantine
     assert (record.source_path, record.reason) == (
-        "$.commits[0].changes", "invalid_changes_collection"
+        "$.commits[0].changes",
+        "invalid_changes_collection",
     )
 
 
@@ -260,6 +274,89 @@ def test_raw_reader_preserves_duplicate_and_self_comment(tmp_path: Path, source_
     assert first.event_id == second.event_id
     assert first.source_path != second.source_path
     assert second.raw_commenter_key == second.raw_author_key
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "status"),
+    [
+        ({}, None, "missing"),
+        ({"id": None}, None, "null"),
+        ({"id": True}, None, "invalid"),
+        ({"id": 12.0}, None, "invalid"),
+        ({"id": "12"}, None, "invalid"),
+        ({"id": 0}, None, "invalid"),
+        ({"id": -1}, None, "invalid"),
+        ({"id": 12}, 12, "valid"),
+    ],
+)
+def test_account_id_diagnostics_do_not_change_social_results(
+    tmp_path, source_data, field, value, status
+):
+    path = tmp_path / "source.json"
+    baseline = read_raw_input(_write_json(path, source_data))
+    pr = source_data["prs"][0]
+    pr["created_by"].update(field)
+    pr["comments"][0]["author"].update(field)
+    result = read_raw_input(_write_json(path, source_data))
+    assert result.pr_owners[0].github_account_id == SourceAccountId(
+        value, "$.prs[0].created_by.id", status
+    )
+    assert result.commenters[0].github_account_id == SourceAccountId(
+        value, "$.prs[0].comments[0].author.id", status
+    )
+    assert result.pr_owners[0].raw_author_key == "login:Owner"
+    assert result.commenters[0].raw_author_key == "login:Commenter"
+    assert result.comments == baseline.comments
+    assert result.comment_counts == baseline.comment_counts
+    assert result.quarantine == baseline.quarantine
+    cutoff = datetime(2015, 8, 7, tzinfo=UTC)
+    assert prepare_social_from_raw(result, cutoff) == prepare_social_from_raw(baseline, cutoff)
+
+
+def test_owner_and_commenter_account_ids_use_distinct_source_profiles(tmp_path, source_data):
+    pr = source_data["prs"][0]
+    pr["created_by"]["id"] = 101
+    pr["comments"][0]["author"]["id"] = 202
+
+    raw = read_raw_input(_write_json(tmp_path / "source.json", source_data))
+
+    (owner,) = raw.pr_owners
+    (commenter,) = raw.commenters
+    assert owner.raw_author_key == "login:Owner"
+    assert commenter.raw_author_key == "login:Commenter"
+    assert owner.github_account_id == SourceAccountId(101, "$.prs[0].created_by.id", "valid")
+    assert commenter.github_account_id == SourceAccountId(
+        202, "$.prs[0].comments[0].author.id", "valid"
+    )
+
+
+def test_account_observations_preserve_aliases_conflicts_and_cutoff(tmp_path, source_data):
+    path = tmp_path / "source.json"
+    pr = source_data["prs"][0]
+    pr["created_by"]["id"] = 12
+    comment = pr["comments"][0]
+    comment["author"]["id"] = 12
+    original = read_raw_input(_write_json(path, source_data))
+    pr["comments"].append(
+        {
+            **comment,
+            "id": 43,
+            "author": {"id": 13, "username": "Commenter"},
+            "created_at": "2015-08-08T00:00:00Z",
+        }
+    )
+    extended = read_raw_input(_write_json(path, source_data))
+    assert [(c.raw_author_key, c.github_account_id.value) for c in extended.commenters] == [
+        ("login:Commenter", 12),
+        ("login:Commenter", 13),
+    ]
+    assert extended.pr_owners == original.pr_owners
+    cutoff = datetime(2015, 8, 7, tzinfo=UTC)
+    before = prepare_social_from_raw(original, cutoff)
+    after = prepare_social_from_raw(extended, cutoff)
+    assert after.snapshot == before.snapshot
+    assert after.social.comments == before.social.comments
+    assert before.social.clean_comment_count == 1
 
 
 def test_clean_bundle_entry_point_remains_pending():
