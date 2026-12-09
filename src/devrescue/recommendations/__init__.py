@@ -1,1 +1,5 @@
-"""Sorumlu: Kişi 5. İş kuralları PRD 1.3 ile sabittir."""
+"""Kişi 5 — Öneri motoru paketi."""
+
+from devrescue.recommendations.engine import make_score_provider, recommend
+
+__all__ = ["make_score_provider", "recommend"]
