@@ -60,3 +60,97 @@ kesimindedir; UI'daki C ile eşit olmak zorunda değildir.
   `identity_policy`, `sha_reference_version`, `sha_reference_manifest_hash`, `observed_until`
   ve modül/dönem bazlı eşleşmeyen katkı kapsam uyarıları ML değerlendirme ve arayüz katmanlarına
   eksiksiz aktarılır. RF modeli, 6 özellik ve 6 aylık dönemler değişmez.
+
+### 1. Kanonik `dev:<login>` seçim kuralı (aynı `github_user_id` için)
+
+Aynı sayısal `github_user_id` altında birden fazla login gözlendiğinde (ör. 2015 sosyal arşivi
+ile bugünkü SHA referansında kullanıcı adı değişikliği):
+
+1. Sosyal tarihsel arşivde (`H(C)`) o `github_user_id` için gözlenen **en güncel** `login`
+   (zaman eşitliğinde alfabetik olarak en küçük, küçük harfli) kanonik `dev:<login>` seçilir.
+   Böylece mevcut sosyal ağ düğümleri (`167` düğüm) bozulmaz.
+2. Geliştirici sosyal arşivde hiç yer almıyorsa SHA referansındaki `github_login` (küçük harf)
+   kanonik `dev:<login>` olarak kullanılır.
+3. Aynı `github_user_id` altında çözülemeyen bir çakışma veya tutarsızlık varsa kayıt
+   `conflict` olarak karantinaya alınır; tahminen birleştirilmez.
+
+### 2. Teknik sağlayıcı (`resolve_technical_events`) için kimlik kayıt şeması ve örnekler
+
+- `strict_historical` kayıtları mevcut `status == "verified"` ve `available_at < cutoff`
+  kuralını korur.
+- `retrospective_sha_standardization` kayıtlarında **yapay `available_at` üretilmez**
+  (`available_at: null`). `technical.py` yalnızca `identity_policy == "retrospective_sha_standardization"`
+  ve `status == "matched_retrospective"` durumunda `available_at is None` olmasına izin verir;
+  `unmatched` ve `conflict` kayıtları unresolved/karantina olarak raporlanır.
+- Teknik tarafta `raw_author_key` birebir `"commit:<sha>"` biçimindedir.
+
+**Örnek 1 — `matched_retrospective` (eşleşti):**
+```json
+{
+  "raw_author_key": "commit:0c26c9c416f4bb7dbbf4d426d29ec50ebb95187a",
+  "developer_id": "dev:artem-zinnatullin",
+  "github_user_id": 967132,
+  "status": "matched_retrospective",
+  "reason_code": "github_author_account_present",
+  "identity_policy": "retrospective_sha_standardization",
+  "evidence_type": "github_commit_sha_reference",
+  "evidence_id": "sha_ref:v1:0c26c9c416f4bb7dbbf4d426d29ec50ebb95187a",
+  "available_at": null,
+  "observed_on": "2026-12-06",
+  "sha_reference_version": "v1",
+  "sha_reference_manifest_hash": "<64-hex-sha256>"
+}
+```
+
+**Örnek 2 — `unmatched` (eşleşmedi / karantina):**
+```json
+{
+  "raw_author_key": "commit:1111111111111111111111111111111111111111",
+  "developer_id": null,
+  "github_user_id": null,
+  "status": "unmatched",
+  "reason_code": "github_author_account_null",
+  "identity_policy": "retrospective_sha_standardization",
+  "evidence_type": "github_commit_sha_reference",
+  "evidence_id": "sha_ref:v1:1111111111111111111111111111111111111111",
+  "available_at": null,
+  "observed_on": "2026-12-06",
+  "sha_reference_version": "v1",
+  "sha_reference_manifest_hash": "<64-hex-sha256>"
+}
+```
+
+**Örnek 3 — `conflict` (çakışma / karantina):**
+```json
+{
+  "raw_author_key": "commit:2222222222222222222222222222222222222222",
+  "developer_id": null,
+  "github_user_id": 123456,
+  "status": "conflict",
+  "reason_code": "identity_conflict",
+  "identity_policy": "retrospective_sha_standardization",
+  "evidence_type": "github_commit_sha_reference",
+  "evidence_id": "sha_ref:v1:2222222222222222222222222222222222222222",
+  "available_at": null,
+  "observed_on": "2026-12-06",
+  "sha_reference_version": "v1",
+  "sha_reference_manifest_hash": "<64-hex-sha256>"
+}
+```
+
+### 3. Provenans alanlarının kesin paket konumu (`schema_version=3` korunur)
+
+`contracts/types.py` içindeki `Metadata` alanları kırılmadan, provenans bilgileri tüm
+paketlerde (`CleanEventBundle`, `AsOfEventBundle`, `TechnicalEventBundle`, `AnalysisContext`,
+`AnalysisBundle`) **`quality["identity_provenance"]`** altında, ML tarafında ise ayrıca
+**`ModelBundle.model_card["identity_provenance"]`** altında şu şemayla taşınır:
+
+```json
+{
+  "identity_policy": "retrospective_sha_standardization",
+  "sha_reference_version": "v1",
+  "sha_reference_manifest_hash": "<64-hex-sha256>",
+  "observed_until": "2015-08-05T23:59:59Z",
+  "sha_observed_on": "2026-12-06"
+}
+```
