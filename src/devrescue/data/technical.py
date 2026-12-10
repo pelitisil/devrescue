@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections import Counter, defaultdict
 from copy import deepcopy
 from dataclasses import asdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from contracts.types import Metadata, Row, TechnicalEventBundle
 from devrescue.data.technical_contributions import deduplicate_contributions
@@ -31,15 +32,37 @@ def resolve_technical_events(
     if not isinstance(module_rules, dict):
         raise ValueError("module_rules must be a dictionary.")
     identities: dict[str, list[Row]] = defaultdict(list)
+    policies = set()
+    references = set()
     for identity in identity_snapshot:
         if not isinstance(identity, dict):
             raise ValueError("identity_snapshot must contain dictionaries.")
-        _utc(identity.get("available_at"))
-        if identity["available_at"] >= cutoff:
-            continue
+        policy = identity.get("identity_policy", "strict_historical")
+        if policy == "strict_historical":
+            _utc(identity.get("available_at"))
+            if identity["available_at"] >= cutoff:
+                continue
+        elif policy == "retrospective_sha_standardization":
+            references.add(_reference_signature(identity))
+        else:
+            raise ValueError("Unsupported technical identity policy.")
         if not _text(identity.get("raw_author_key")):
             raise ValueError("Identity evidence requires raw_author_key.")
         identities[identity["raw_author_key"]].append(identity)
+        policies.add(policy)
+    if len(policies) > 1 or len(references) > 1:
+        raise ValueError("A technical snapshot must use one identity policy and reference.")
+    policy = next(iter(policies), "strict_historical")
+    version, manifest_hash, observed_on = next(iter(references), (None, None, None))
+    identity_provenance = {
+        "identity_policy": policy,
+        "sha_reference_version": version,
+        "sha_reference_manifest_hash": manifest_hash,
+        "sha_observed_on": observed_on,
+        # Archive observation coverage is not supplied by this four-argument API.
+        "observed_until": None,
+    }
+    account_conflicts = _account_conflicts(identity_snapshot)
 
     records: list[Row] = []
     excluded_after_cutoff = 0
@@ -160,6 +183,9 @@ def resolve_technical_events(
             continue
         developer_id, reason, ids = _consume_identity(identities.get(row["raw_author_key"], []))
         base["identity_evidence_ids"] = ids
+        base["identity_policy"] = policy
+        if row["raw_author_key"] in account_conflicts:
+            reason = "identity_conflict"
         if row["commit_sha"] in conflicting_commits:
             reason = "conflicting_commit_metadata"
         if reason is not None:
@@ -207,9 +233,19 @@ def resolve_technical_events(
         warnings.append("deletion_semantics_unverified_for_unknown_change_type")
     # This signature has no caller manifest parameter. Do not invent its hash.
     warnings.append("caller_source_manifest_unavailable")
+    if policy == "retrospective_sha_standardization":
+        warnings.append("caller_observed_until_unavailable")
     config_hash = _digest(module_rules)
-    run_id = _digest({"cutoff": cutoff, "module_map": module_map, "config_hash": config_hash})
+    run_id = _digest(
+        {
+            "cutoff": cutoff,
+            "module_map": module_map,
+            "config_hash": config_hash,
+            "identity_provenance": identity_provenance,
+        }
+    )
     quality = {
+        "identity_provenance": identity_provenance,
         "input_file_row_count": len(raw_commit_files),
         "excluded_at_or_after_cutoff_count": excluded_after_cutoff,
         "asof_file_row_count": len(records),
@@ -265,6 +301,10 @@ def _text(value: object) -> bool:
 def _path_error(row: Row) -> str | None:
     if not _text(row.get("commit_sha")) or not _text(row.get("raw_author_key")):
         return "missing_commit_or_author_key"
+    if row["raw_author_key"].startswith("commit:") and (
+        row["raw_author_key"] != f"commit:{row['commit_sha']}"
+    ):
+        return "commit_identity_key_mismatch"
     if row.get("change_type") is not None and not isinstance(row["change_type"], str):
         return "invalid_change_type"
     if row.get("source_path") is not None and not _text(row.get("source_path")):
@@ -293,7 +333,19 @@ def _consume_identity(rows: list[Row]) -> tuple[str | None, str | None, tuple[st
     ids = tuple(sorted({row["evidence_id"] for row in rows if _text(row.get("evidence_id"))}))
     if not rows:
         return None, "identity_unresolved", ids
-    if any(row.get("status") != "verified" for row in rows):
+    retrospective = rows[0].get("identity_policy") == "retrospective_sha_standardization"
+    if retrospective:
+        statuses = {row.get("status") for row in rows}
+        if "conflict" in statuses or len(statuses) != 1:
+            return None, "identity_conflict", ids
+        if statuses == {"unmatched"}:
+            return None, "identity_unresolved", ids
+        if statuses != {"matched_retrospective"}:
+            return None, "identity_not_verified", ids
+        accounts = {row.get("github_user_id") for row in rows}
+        if len(accounts) != 1 or any(type(v) is not int or v <= 0 for v in accounts):
+            return None, "identity_conflict", ids
+    elif any(row.get("status") != "verified" for row in rows):
         return None, "identity_not_verified", ids
     if any(
         not _text(row.get("evidence_id")) or not _text(row.get("evidence_type")) for row in rows
@@ -305,7 +357,60 @@ def _consume_identity(rows: list[Row]) -> tuple[str | None, str | None, tuple[st
     developer = next(iter(developers))
     if not developer.startswith("dev:") or len(developer) <= 4:
         return None, "invalid_identity_developer_id", ids
+    if (
+        retrospective
+        and re.fullmatch(r"dev:[a-z0-9]+(?:-[a-z0-9]+)*(?:\[bot\])?", developer) is None
+    ):
+        return None, "invalid_identity_developer_id", ids
     return developer, None, ids
+
+
+def _reference_signature(row: Row) -> tuple[str, str, str]:
+    if row.get("available_at") is not None:
+        raise ValueError("Retrospective identities must not invent available_at.")
+    key = row.get("raw_author_key")
+    if not isinstance(key, str) or re.fullmatch(r"commit:[0-9a-f]{40}", key) is None:
+        raise ValueError("Retrospective identities require an exact commit:<sha> key.")
+    version = row.get("sha_reference_version")
+    manifest_hash = row.get("sha_reference_manifest_hash")
+    observed = row.get("observed_on")
+    if (
+        not _text(version)
+        or not isinstance(manifest_hash, str)
+        or re.fullmatch(r"[0-9a-f]{64}", manifest_hash) is None
+    ):
+        raise ValueError("Retrospective identities require reference version and manifest hash.")
+    try:
+        if not isinstance(observed, str) or date.fromisoformat(observed).isoformat() != observed:
+            raise ValueError("Invalid observation date.")
+    except ValueError as exc:
+        raise ValueError("Retrospective identities require an ISO observation date.") from exc
+    if row.get("evidence_type") != "github_commit_sha_reference":
+        raise ValueError("Retrospective identities require the agreed SHA evidence type.")
+    return version, manifest_hash, observed
+
+
+def _account_conflicts(rows: tuple[Row, ...]) -> set[str]:
+    """Reject inconsistent upstream canonicalization; do not choose a login."""
+    by_id: dict[int, set[str]] = defaultdict(set)
+    by_developer: dict[str, set[int]] = defaultdict(set)
+    matched = [
+        row
+        for row in rows
+        if row.get("identity_policy") == "retrospective_sha_standardization"
+        and row.get("status") == "matched_retrospective"
+        and type(row.get("github_user_id")) is int
+        and row["github_user_id"] > 0
+        and _text(row.get("developer_id"))
+    ]
+    for row in matched:
+        by_id[row["github_user_id"]].add(row["developer_id"])
+        by_developer[row["developer_id"]].add(row["github_user_id"])
+    return {
+        row["raw_author_key"]
+        for row in matched
+        if len(by_id[row["github_user_id"]]) > 1 or len(by_developer[row["developer_id"]]) > 1
+    }
 
 
 def _digest(value: object) -> str:
