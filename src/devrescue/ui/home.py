@@ -88,8 +88,8 @@ def main() -> None:
         bundle = _run_real_analysis(config)
     except ModuleNotReady as exc:
         st.warning(
-            f"Bağımlı modül henüz uygulanmadı: {exc}. Gerçek sonuç yerine sahte veri "
-            "üretilmedi; sol menüden etiketli Sentetik Fixture Önizleme Modu'nu inceleyebilirsiniz."
+            f"Bağımlı modül henüz uygulanmadı: {exc}. Sentetik veriye sessizce geçilmedi; "
+            "sol menüden etiketli Sentetik Fixture Önizleme Modu'nu inceleyebilirsiniz."
         )
         _render_readiness_panel(config, raw_exists=raw_exists, model_exists=model_exists)
         return

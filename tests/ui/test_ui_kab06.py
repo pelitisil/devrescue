@@ -104,10 +104,20 @@ def test_exports_preserve_provenance_and_strip_nan_infinity_and_raw_emails():
     assert sanitize_for_export(float("-inf")) is None
 
 
-def test_ui_fixture_mode_updates_on_developer_switch_and_never_fakes_rf_success():
+def test_ui_fixture_mode_updates_on_developer_switch_and_never_fakes_rf_success(tmp_path: Path):
+    # Yerel makinede data/raw/ReactiveX-RxJava.json bulunsa bile test izole çalışsın
+    cfg = json.loads((ROOT / "config/default.json").read_text(encoding="utf-8"))
+    cfg["project_root"] = str(ROOT)
+    cfg["raw_data_path"] = str(tmp_path / "missing_rxjava.json")
+    isolated_cfg = tmp_path / "isolated_config.json"
+    isolated_cfg.write_text(json.dumps(cfg), encoding="utf-8")
+
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=20).run()
     assert not at.exception
-    # Gerçek veri yokken sessizce sentetik veriye geçmemeli
+
+    # İzole (ham JSON olmayan) yapılandırma ile sessizce sentetik veriye geçilmediğini doğrula
+    at.text_input[0].set_value(str(isolated_cfg)).run()
+    assert not at.exception
     assert any("Sentetik veriye sessizce geçilmedi" in str(w.value) for w in at.warning)
 
     # Kullanıcı açıkça Sentetik Fixture modunu açsın
