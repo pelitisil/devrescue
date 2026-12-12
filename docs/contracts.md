@@ -11,6 +11,8 @@ Beyza tip alanlarını, Ömer imzaları ekiple dondurur. Algoritma stubları
 | 2 | `data/technical.py`: `resolve_technical_events(raw_commit_files, identity_snapshot, cutoff, module_rules)` |
 | 2 | `graphs/builders.py`: `build_snapshot(asof_events, start, end, purpose)` |
 | 2 | `graphs/similarity.py`: `cosine_similarity(vector_a, vector_b)` |
+| 3 | `ml/candidates.py`: `generate_candidates(snapshot, history_social_pairs)` |
+| 3 | `ml/features.py`: `compute_pair_features(snapshot, pair)` |
 | 3 | `ml/dataset.py`: `build_temporal_dataset(clean_events, split_spec)` |
 | 3 | `ml/training.py`: `train_and_evaluate(dataset, config)` |
 | 3 | `ml/scoring.py`: `score_pairs(context, pairs, model)` |
@@ -49,13 +51,13 @@ kesimindedir; UI'daki C ile eşit olmak zorunda değildir.
   Sayısal GitHub hesap kimliği (`github_user_id`), sosyal okuyucuda (`created_by.id`,
   `comments[].author.id`) ve SHA referansında kaynak konumuyla taşınır; aynı `github_user_id`'ye
   sahip kayıtlar (kullanıcı adı değişmiş olsa bile) tek bir kanonik `dev:<login>` altında birleştirilir.
-- **Birebir SHA eşlemesi ve karantina:** Teknik commit eşlemesi yalnızca sabit SHA v1 referansı
+- **Birebir SHA eşlemesi ve karantina:** Teknik commit eşlemesi yalnızca sabit SHA referansı
   üzerinden birebir `commit_sha` ile yapılır. Aynı ad/e-posta başka commit'lere yayılmaz.
   Eşleşmeyen ve çakışan kayıtlar karantinada ve `quality` raporunda neden koduyla kalır;
   sosyal ağ düğümleri teknik eşleme eksikliği nedeniyle silinmez.
 - **Politika ayrımı (yapay tarih yok):**
   - `strict_historical`: Yalnızca kesim öncesi gözlenen tarihsel kanıtlar (olaylar, aktivite ve rename sınırları).
-  - `retrospective_sha_standardization`: Gözlem tarihinde sabitlenen SHA v1 referansıyla geriye dönük kimlik standardizasyonu; yapay `available_at` üretilmez.
+  - `retrospective_sha_standardization`: Gözlem tarihinde sabitlenen SHA referansıyla geriye dönük kimlik standardizasyonu. Yapay `available_at` üretilmez.
 - **Aşağı akışa taşınan provenans alanları (`quality` / `model_card` / UI):**
   `identity_policy`, `sha_reference_version`, `sha_reference_manifest_hash`, `observed_until`
   ve modül/dönem bazlı eşleşmeyen katkı kapsam uyarıları ML değerlendirme ve arayüz katmanlarına
@@ -83,6 +85,8 @@ ile bugünkü SHA referansında kullanıcı adı değişikliği):
   ve `status == "matched_retrospective"` durumunda `available_at is None` olmasına izin verir;
   `unmatched` ve `conflict` kayıtları unresolved/karantina olarak raporlanır.
 - Teknik tarafta `raw_author_key` birebir `"commit:<sha>"` biçimindedir.
+- Aşağıdaki temsili kayıtlar, 2026-12-13 kararındaki sabit referans provenansını ve mevcut
+  `sha_ref:<reference_version>:<commit_sha>` kanıt kimliği biçimini kullanır.
 
 **Örnek 1 — `matched_retrospective` (eşleşti):**
 ```json
@@ -91,14 +95,14 @@ ile bugünkü SHA referansında kullanıcı adı değişikliği):
   "developer_id": "dev:artem-zinnatullin",
   "github_user_id": 967132,
   "status": "matched_retrospective",
-  "reason_code": "github_author_account_present",
+  "reason_code": "latest_social_login",
   "identity_policy": "retrospective_sha_standardization",
   "evidence_type": "github_commit_sha_reference",
-  "evidence_id": "sha_ref:v1:0c26c9c416f4bb7dbbf4d426d29ec50ebb95187a",
+  "evidence_id": "sha_ref:rxjava-sha-account-2026-12-06-v1:0c26c9c416f4bb7dbbf4d426d29ec50ebb95187a",
   "available_at": null,
   "observed_on": "2026-12-06",
-  "sha_reference_version": "v1",
-  "sha_reference_manifest_hash": "<64-hex-sha256>"
+  "sha_reference_version": "rxjava-sha-account-2026-12-06-v1",
+  "sha_reference_manifest_hash": "7cb87a044563055b5c51541379778c1fe4d13d412af184c773486e0b9ed09852"
 }
 ```
 
@@ -112,11 +116,11 @@ ile bugünkü SHA referansında kullanıcı adı değişikliği):
   "reason_code": "github_author_account_null",
   "identity_policy": "retrospective_sha_standardization",
   "evidence_type": "github_commit_sha_reference",
-  "evidence_id": "sha_ref:v1:1111111111111111111111111111111111111111",
+  "evidence_id": "sha_ref:rxjava-sha-account-2026-12-06-v1:1111111111111111111111111111111111111111",
   "available_at": null,
   "observed_on": "2026-12-06",
-  "sha_reference_version": "v1",
-  "sha_reference_manifest_hash": "<64-hex-sha256>"
+  "sha_reference_version": "rxjava-sha-account-2026-12-06-v1",
+  "sha_reference_manifest_hash": "7cb87a044563055b5c51541379778c1fe4d13d412af184c773486e0b9ed09852"
 }
 ```
 
@@ -127,14 +131,14 @@ ile bugünkü SHA referansında kullanıcı adı değişikliği):
   "developer_id": null,
   "github_user_id": 123456,
   "status": "conflict",
-  "reason_code": "identity_conflict",
+  "reason_code": "login_linked_to_multiple_accounts",
   "identity_policy": "retrospective_sha_standardization",
   "evidence_type": "github_commit_sha_reference",
-  "evidence_id": "sha_ref:v1:2222222222222222222222222222222222222222",
+  "evidence_id": "sha_ref:rxjava-sha-account-2026-12-06-v1:2222222222222222222222222222222222222222",
   "available_at": null,
   "observed_on": "2026-12-06",
-  "sha_reference_version": "v1",
-  "sha_reference_manifest_hash": "<64-hex-sha256>"
+  "sha_reference_version": "rxjava-sha-account-2026-12-06-v1",
+  "sha_reference_manifest_hash": "7cb87a044563055b5c51541379778c1fe4d13d412af184c773486e0b9ed09852"
 }
 ```
 
@@ -148,9 +152,52 @@ paketlerde (`CleanEventBundle`, `AsOfEventBundle`, `TechnicalEventBundle`, `Anal
 ```json
 {
   "identity_policy": "retrospective_sha_standardization",
-  "sha_reference_version": "v1",
-  "sha_reference_manifest_hash": "<64-hex-sha256>",
-  "observed_until": "2015-08-05T23:59:59Z",
+  "sha_reference_version": "rxjava-sha-account-2026-12-06-v1",
+  "sha_reference_manifest_hash": "7cb87a044563055b5c51541379778c1fe4d13d412af184c773486e0b9ed09852",
+  "observed_until": null,
   "sha_observed_on": "2026-12-06"
 }
 ```
+
+## ML geçmiş veri uygunluğu ve gözlem kapsamı (2026-12-13)
+
+### Geçmiş özellik hesabı
+
+`generate_candidates`, `compute_pair_features` ve `score_pairs` için onaylanan
+kural, `ok` ve gerekli kontrolleri geçen `partial` girdileri kabul eder.
+`partial` tek başına ret nedeni değildir. `error` ve `unsupported` reddedilir.
+Şema sürümü, UTC zaman, pencere ve cutoff, grafik yapısı, geçmiş sosyal bağlar
+ve aday kümesi için ilgili kontroller korunur. Skorlama ayrıca modelin
+geçerliliğini ve provenans uyumunu doğrular.
+
+Özellikler gözlenen ve çözülebilen katkılardan hesaplanır. Eksik teknik katkı
+veya grafik kenarı, gerçek dünyada sıfır katkı ya da ilişkisizlik kanıtı
+sayılmaz. Teknik kapsam uyarıları, çözülemeyen kimlikler ve modül eksiklikleri
+tüketicilere taşınır. Altı özellik ve mevcut Random Forest modeli korunur.
+
+Bu kural onaylandı, ancak mevcut ML doğrulayıcıları hâlâ `ok` bekler.
+Kişi 3 kontrollü `partial` kabulünü kendi tüketicilerinde uygulayacaktır.
+Geçmiş F6 grafiğinin uygunluğu ve gelecekteki hedef dönemin tamlığı ayrı
+değerlendirilir.
+
+### SHA referansı ve geçmiş kanıtı
+
+Sabit referansın tam sürümü `rxjava-sha-account-2026-12-06-v1` ve manifest SHA256
+değeri `7cb87a044563055b5c51541379778c1fe4d13d412af184c773486e0b9ed09852` birlikte
+doğrulanır. Sağlayıcı bu çifti taşır. ML tüketicisi ve model kartı uyarlamasında
+aynı değerler korunur. `strict_historical` ve
+`retrospective_sha_standardization` ayrı politikalardır. `sha_observed_on`
+değeri tarihsel `available_at` olarak kullanılamaz.
+
+### RxJava yorum gözlem kapsamı
+
+Mevcut gerçek durumda `observed_until=null`,
+`rxjava_pr_comment_coverage_unverified` ve `INCOMPLETE_HORIZON` korunur.
+Arşivdeki son PR açılışı `2015-08-04T23:04:06Z`, son PR yorumu
+`2016-04-14T06:22:44Z` tarihindedir. C anında ve sonrasında 105 ham PR yorumu
+vardır. Bu gözlemler, ilgili hedef dönemde PR yorumlarının eksiksiz
+toplandığını kanıtlamaz. Doğrulanmış kapsam olmadan kesin negatif etiket ve
+doğrulanmış tam ufuklu RF değerlendirmesi üretilemez.
+
+Son PR açılışının proxy olarak kullanılması, [karar kaydında](decisions.md)
+bekleyen bir yöntem önerisidir.
