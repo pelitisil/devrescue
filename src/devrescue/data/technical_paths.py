@@ -30,8 +30,11 @@ def parse_source_path(raw_path: str) -> ParsedPath:
             raise ValueError("Invalid braced rename expression.")
 
         prefix, old_part, new_part, suffix = match.groups()
-        previous_path = prefix + old_part + suffix
-        current_path = prefix + new_part + suffix
+        # An empty brace side can leave adjacent separators at the join, e.g.
+        # rx/{util => }/functions -> rx//functions. Keep raw_path verbatim but
+        # reconstruct the actual path with a single directory separator.
+        previous_path = re.sub(r"/{2,}", "/", prefix + old_part + suffix)
+        current_path = re.sub(r"/{2,}", "/", prefix + new_part + suffix)
     else:
         parts = raw_path.split(" => ")
         if len(parts) != 2:
