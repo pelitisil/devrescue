@@ -8,7 +8,6 @@ from contracts.types import AsOfEventBundle, CleanEventBundle
 from devrescue.data.identity import build_identity_snapshot, collect_direct_login_evidence
 from devrescue.data.quality import summarize_archive_quality, summarize_cutoff_quality
 from devrescue.data.social import _utc_time, clean_pr_comments
-from devrescue.errors import ModuleNotReady
 
 if TYPE_CHECKING:
     from devrescue.data.identity import IdentitySnapshot
@@ -56,11 +55,16 @@ def prepare_social_from_raw(raw: "RawInput", cutoff: datetime) -> SocialPreparat
     social = prepare_social_asof(raw, snapshot, cutoff)
     quality = summarize_cutoff_quality(snapshot, social, raw)
     return SocialPreparation(
-        snapshot, social, summarize_archive_quality(raw, evidence),
-        quality.cutoff_quality, quality.reconciliation,
+        snapshot,
+        social,
+        summarize_archive_quality(raw, evidence),
+        quality.cutoff_quality,
+        quality.reconciliation,
     )
 
 
 def get_events_asof(clean_events: CleanEventBundle, cutoff: datetime) -> AsOfEventBundle:
-    """Kimlik/sosyal kesimini çöz; Kişi 2 technical yardımcısını çağır, birleştir."""
-    raise ModuleNotReady("get_events_asof", "Kişi 1 — Beyza Ayan")
+    """Build a cutoff-safe social and technical event bundle."""
+    from devrescue.data.event_provider import build_events_at
+
+    return build_events_at(clean_events, cutoff)
