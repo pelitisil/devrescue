@@ -24,8 +24,8 @@ _CANONICAL_PERIODS = canonical_split_periods()
 _PERIOD_ORDER = tuple(period.name for period in _CANONICAL_PERIODS)
 _TRAIN_SPLITS = frozenset(("train_a", "train_b"))
 _DATE_VALIDATION_SPLITS = ("train_a", "train_b", "validation")
-_SHA_REFERENCE_VERSION = "rxjava-sha-account-2026-12-06-v1"
-_SHA_REFERENCE_MANIFEST_HASH = "7cb87a044563055b5c51541379778c1fe4d13d412af184c773486e0b9ed09852"
+SHA_REFERENCE_VERSION = "rxjava-sha-account-2026-12-06-v1"
+SHA_REFERENCE_MANIFEST_HASH = "7cb87a044563055b5c51541379778c1fe4d13d412af184c773486e0b9ed09852"
 _RF_PARAMETERS = {
     "n_estimators": 300,
     "max_depth": 8,
@@ -473,15 +473,15 @@ def _validate_identity_provenance(provenance: Mapping[str, object]) -> None:
         value is not None for value in sha_values
     ):
         version_value, manifest_hash, observed_on = sha_values
-        if version_value is not None and version_value != _SHA_REFERENCE_VERSION:
+        if version_value is not None and version_value != SHA_REFERENCE_VERSION:
             raise ValueError(
                 "dataset.quality.identity_provenance.sha_reference_version must be "
-                f"'{_SHA_REFERENCE_VERSION}'."
+                f"'{SHA_REFERENCE_VERSION}'."
             )
-        if manifest_hash is not None and manifest_hash != _SHA_REFERENCE_MANIFEST_HASH:
+        if manifest_hash is not None and manifest_hash != SHA_REFERENCE_MANIFEST_HASH:
             raise ValueError(
                 "dataset.quality.identity_provenance.sha_reference_manifest_hash "
-                f"must be '{_SHA_REFERENCE_MANIFEST_HASH}'."
+                f"must be '{SHA_REFERENCE_MANIFEST_HASH}'."
             )
         if observed_on is not None:
             try:

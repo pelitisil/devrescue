@@ -139,10 +139,45 @@ def test_pair_outside_u6_is_rejected():
         compute_pair_features(snapshot, ("dev:a", "dev:future"))
 
 
-def test_incomplete_snapshot_is_rejected():
-    snapshot = make_snapshot(social_nodes=("dev:a", "dev:b"), status="partial")
+def test_ok_and_partial_snapshots_produce_identical_features():
+    graph = {
+        "social_nodes": ("dev:a", "dev:b", "dev:c"),
+        "social_edges": (
+            {"src": "dev:a", "dst": "dev:c", "weight": 1},
+            {"src": "dev:b", "dst": "dev:c", "weight": 1},
+        ),
+    }
+    complete = make_snapshot(**graph)
+    partial = make_snapshot(**graph, status="partial")
 
-    with pytest.raises(ValueError, match="status"):
+    assert compute_pair_features(complete, ("dev:a", "dev:b")) == compute_pair_features(
+        partial, ("dev:a", "dev:b")
+    )
+
+
+def test_partial_snapshot_still_rejects_bad_time_and_graph():
+    bad_time = make_snapshot(
+        social_nodes=("dev:a", "dev:b"),
+        status="partial",
+        window_start=datetime(2020, 1, 2, tzinfo=timezone.utc),
+    )
+    with pytest.raises(ValueError, match="six calendar months"):
+        compute_pair_features(bad_time, ("dev:a", "dev:b"))
+
+    bad_graph = make_snapshot(
+        social_nodes=("dev:a", "dev:b"),
+        social_edges=({"src": "dev:a", "dst": "dev:missing", "weight": 1},),
+        status="partial",
+    )
+    with pytest.raises(ValueError, match="endpoints"):
+        compute_pair_features(bad_graph, ("dev:a", "dev:b"))
+
+
+@pytest.mark.parametrize("status", ["error", "unsupported", "unknown"])
+def test_non_ml_statuses_are_rejected(status):
+    snapshot = make_snapshot(social_nodes=("dev:a", "dev:b"), status=status)
+
+    with pytest.raises(ValueError, match="status must be 'ok' or 'partial'"):
         compute_pair_features(snapshot, ("dev:a", "dev:b"))
 
 
