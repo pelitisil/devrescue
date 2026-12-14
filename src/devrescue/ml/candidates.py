@@ -45,8 +45,7 @@ def _validate_ml_snapshot(
         raise ValueError("snapshot.metadata.schema_version must match the current schema.")
     if snapshot.metadata.purpose != "ml":
         raise ValueError("snapshot.metadata.purpose must be 'ml'.")
-    if snapshot.metadata.status != "ok":
-        raise ValueError("snapshot metadata status must be 'ok' for ML calculations.")
+    _validate_ml_status(snapshot.metadata.status, "snapshot metadata")
     _validate_time_window(snapshot.metadata)
 
     social_nodes = set(_unique_identifiers(snapshot.social_nodes, "social_nodes"))
@@ -102,6 +101,11 @@ def _validate_ml_snapshot(
         raise ValueError("every technical_developer must have a positive technical edge.")
 
     return developers, adjacency, modules, technical_weights
+
+
+def _validate_ml_status(status: object, field: str) -> None:
+    if not isinstance(status, str) or status not in ("ok", "partial"):
+        raise ValueError(f"{field} status must be 'ok' or 'partial' for ML calculations.")
 
 
 def _canonical_pairs(

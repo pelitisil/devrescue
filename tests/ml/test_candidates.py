@@ -127,6 +127,54 @@ def test_candidate_generation_does_not_mutate_inputs():
     assert history == original_history
 
 
+def test_ok_and_partial_snapshots_produce_identical_candidates():
+    observed_graph = {
+        "social_nodes": ("dev:a", "dev:b", "dev:c"),
+        "social_edges": ({"src": "dev:a", "dst": "dev:b", "weight": 1},),
+    }
+
+    complete = make_snapshot(**observed_graph)
+    partial = make_snapshot(**observed_graph, status="partial")
+
+    assert generate_candidates(complete, [("dev:a", "dev:b")]) == generate_candidates(
+        partial, [("dev:a", "dev:b")]
+    )
+
+
+def test_partial_snapshot_still_rejects_bad_time_graph_and_missing_history():
+    bad_time = make_snapshot(
+        social_nodes=("dev:a", "dev:b"),
+        status="partial",
+        window_start=datetime(2020, 1, 2, tzinfo=timezone.utc),
+    )
+    with pytest.raises(ValueError, match="six calendar months"):
+        generate_candidates(bad_time, [])
+
+    bad_graph = make_snapshot(
+        social_nodes=("dev:a", "dev:b"),
+        social_edges=({"src": "dev:a", "dst": "dev:missing", "weight": 1},),
+        status="partial",
+    )
+    with pytest.raises(ValueError, match="endpoints"):
+        generate_candidates(bad_graph, [])
+
+    missing_history = make_snapshot(
+        social_nodes=("dev:a", "dev:b"),
+        social_edges=({"src": "dev:a", "dst": "dev:b", "weight": 1},),
+        status="partial",
+    )
+    with pytest.raises(ValueError, match="missing the current social edge"):
+        generate_candidates(missing_history, [])
+
+
+@pytest.mark.parametrize("status", ["error", "unsupported", "unknown"])
+def test_non_ml_statuses_are_rejected(status):
+    snapshot = make_snapshot(social_nodes=("dev:a", "dev:b"), status=status)
+
+    with pytest.raises(ValueError, match="status must be 'ok' or 'partial'"):
+        generate_candidates(snapshot, [])
+
+
 def test_incompatible_snapshot_fails_explicitly():
     snapshot = make_snapshot(social_nodes=("dev:a",), purpose="historical")
 

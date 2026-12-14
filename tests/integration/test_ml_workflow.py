@@ -21,6 +21,12 @@ from devrescue.ml.splits import validate_split_spec
 from devrescue.ml.training import train_and_evaluate
 
 UTC = timezone.utc
+SYNTHETIC_IDENTITY_PROVENANCE = {
+    "identity_policy": "strict_historical",
+    "sha_reference_version": None,
+    "sha_reference_manifest_hash": None,
+    "sha_observed_on": None,
+}
 OBSERVED_UNTIL = datetime(2015, 7, 1, tzinfo=UTC)
 INFERENCE_CUTOFF = datetime(2016, 1, 1, tzinfo=UTC)
 INFERENCE_F6_START = datetime(2015, 7, 1, tzinfo=UTC)
@@ -222,6 +228,7 @@ def test_prepared_graph_dataset_training_artifact_reload_and_scoring(tmp_path):
         )
 
     dataset = assemble_temporal_dataset(split_spec, prepared_splits)
+    dataset.quality["identity_provenance"] = dict(SYNTHETIC_IDENTITY_PROVENANCE)
     expected_labels = {
         "train_a": (1, 0, 0, 0, 0),
         "train_b": (1, 0, 0, 0),
@@ -317,6 +324,8 @@ def test_prepared_graph_dataset_training_artifact_reload_and_scoring(tmp_path):
     }
     assert loaded.model_id == trained.model_id
     assert loaded.model_card == trained.model_card
+    assert trained.model_card["identity_provenance"] == SYNTHETIC_IDENTITY_PROVENANCE
+    assert loaded.model_card["identity_provenance"] == SYNTHETIC_IDENTITY_PROVENANCE
     assert loaded.evaluation == trained.evaluation
     assert loaded.feature_columns == trained.feature_columns == FEATURE_COLUMNS
     assert loaded.feature_schema_version == trained.feature_schema_version == SCHEMA_VERSION
@@ -357,7 +366,10 @@ def test_prepared_graph_dataset_training_artifact_reload_and_scoring(tmp_path):
         technical_active_snapshot=technical_active_snapshot,
         ml_snapshot=ml_snapshot,
         history_social_pairs=history_social_pairs,
-        quality={"synthetic_history_only": True},
+        quality={
+            "synthetic_history_only": True,
+            "identity_provenance": loaded.model_card["identity_provenance"],
+        },
         model_info={"model_id": loaded.model_id},
     )
     new_pair = ("dev:c", "dev:d")

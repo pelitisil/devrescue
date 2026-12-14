@@ -19,11 +19,25 @@ from devrescue.ml.features import compute_pair_features
 from devrescue.ml.scoring import score_pairs
 from devrescue.ml.splits import canonical_split_periods
 
+SYNTHETIC_IDENTITY_PROVENANCE = {
+    "identity_policy": "strict_historical",
+    "sha_reference_version": None,
+    "sha_reference_manifest_hash": None,
+    "sha_observed_on": None,
+}
+SYNTHETIC_RETROSPECTIVE_PROVENANCE = {
+    "identity_policy": "retrospective_sha_standardization",
+    "sha_reference_version": "rxjava-sha-account-2026-12-06-v1",
+    "sha_reference_manifest_hash": "7cb87a044563055b5c51541379778c1fe4d13d412af184c773486e0b9ed09852",
+    "sha_observed_on": "2026-12-06",
+}
+
 
 def make_snapshot(
     *,
     cutoff=datetime(2015, 1, 1, tzinfo=timezone.utc),
     status="ok",
+    window_start=None,
     social_nodes=("dev:a", "dev:b", "dev:c"),
     social_edges=(),
     technical_developers=(),
@@ -39,7 +53,8 @@ def make_snapshot(
         day = 30 if month != 2 else 28
     else:
         day = cutoff.day
-    window_start = cutoff.replace(year=year, month=month, day=day)
+    if window_start is None:
+        window_start = cutoff.replace(year=year, month=month, day=day)
     return GraphSnapshot(
         metadata=Metadata(
             run_id="synthetic",
@@ -59,7 +74,14 @@ def make_snapshot(
     )
 
 
-def make_context(snapshot=None, *, status="ok", history_social_pairs=()):
+def make_context(
+    snapshot=None,
+    *,
+    status="ok",
+    history_social_pairs=(),
+    quality=None,
+    warnings=(),
+):
     snapshot = snapshot or make_snapshot()
     return AnalysisContext(
         metadata=Metadata(
@@ -69,12 +91,15 @@ def make_context(snapshot=None, *, status="ok", history_social_pairs=()):
             analysis_cutoff=snapshot.metadata.analysis_cutoff,
             purpose="analysis",
             status=status,
+            warnings=warnings,
         ),
         historical_snapshot=snapshot,
         technical_active_snapshot=snapshot,
         ml_snapshot=snapshot,
         history_social_pairs=frozenset(history_social_pairs),
-        quality={},
+        quality=quality
+        if quality is not None
+        else {"identity_provenance": deepcopy(SYNTHETIC_IDENTITY_PROVENANCE)},
         model_info={},
     )
 
@@ -104,6 +129,7 @@ def make_bundle(model=None, *, card_changes=None, columns=FEATURE_COLUMNS, schem
         "final_refit_periods": ["train_a", "train_b", "validation"],
         "feature_columns": list(columns),
         "feature_schema_version": schema,
+        "identity_provenance": deepcopy(SYNTHETIC_IDENTITY_PROVENANCE),
     }
     card.update(card_changes or {})
     return ModelBundle(
@@ -270,22 +296,24 @@ def test_historical_outside_u6_and_self_pairs_do_not_call_predict_proba(monkeypa
 
 
 def test_current_snapshot_edge_is_historical_even_if_history_is_reversed():
-    snapshot = make_snapshot(social_edges=({"src": "dev:a", "dst": "dev:b", "weight": 1},))
-    context = make_context(snapshot)
-    context = AnalysisContext(
-        metadata=context.metadata,
-        historical_snapshot=snapshot,
-        technical_active_snapshot=snapshot,
-        ml_snapshot=snapshot,
-        history_social_pairs=frozenset({("dev:b", "dev:a")}),
-        quality={},
-        model_info={},
+    snapshot = make_snapshot(
+        status="partial",
+        social_edges=({"src": "dev:a", "dst": "dev:b", "weight": 1},),
     )
+    context = make_context(
+        snapshot,
+        status="partial",
+        history_social_pairs={("dev:b", "dev:a")},
+    )
+    model = make_bundle()
+    calls = []
+    model.model.predict_proba = lambda features: calls.append(features)
 
-    result = score_pairs(context, [("dev:a", "dev:b")], make_bundle())[0]
+    result = score_pairs(context, [("dev:a", "dev:b")], model)[0]
 
     assert result.eligible is False
     assert result.score is None
+    assert calls == []
 
 
 def test_missing_model_and_feature_or_schema_mismatch_are_unavailable():
@@ -542,11 +570,168 @@ def test_nonempty_scoring_does_not_mutate_inputs_or_refit_model(monkeypatch):
     np.testing.assert_array_equal(after_prediction, before_prediction)
 
 
-def test_partial_ml_snapshot_is_not_accepted():
-    context = make_context(make_snapshot(status="partial"))
+@pytest.mark.parametrize(
+    ("context_status", "snapshot_status"),
+    [("partial", "partial"), ("partial", "ok"), ("ok", "partial")],
+)
+def test_partial_context_and_snapshot_can_score_with_compatible_provenance(
+    context_status, snapshot_status
+):
+    partial_quality = {
+        "identity_provenance": deepcopy(SYNTHETIC_IDENTITY_PROVENANCE),
+        "technical_coverage": {"unmatched_contributions": 3},
+        "warnings": ["synthetic coverage warning"],
+    }
+    context = make_context(
+        make_snapshot(status=snapshot_status),
+        status=context_status,
+        quality=partial_quality,
+        warnings=("synthetic partial coverage warning",),
+    )
+    before_context = deepcopy(context)
 
-    with pytest.raises(ValueError, match="status must be 'ok'"):
+    result = score_pairs(context, [("dev:a", "dev:b")], make_bundle())[0]
+
+    assert result.score is not None
+    assert result.score_type == "rf_uncalibrated"
+    assert context == before_context
+    assert context.quality == partial_quality
+    assert context.metadata.warnings == ("synthetic partial coverage warning",)
+
+
+def test_synthetic_retrospective_provenance_scores_partial_context_and_snapshot():
+    provenance = dict(SYNTHETIC_RETROSPECTIVE_PROVENANCE)
+    context = make_context(
+        make_snapshot(status="partial"),
+        status="partial",
+        quality={"identity_provenance": dict(provenance)},
+        warnings=("synthetic partial coverage warning",),
+    )
+    model = make_bundle(card_changes={"identity_provenance": dict(provenance)})
+
+    result = score_pairs(context, [("dev:a", "dev:b")], model)[0]
+
+    assert result.score is not None
+    assert result.score_type == "rf_uncalibrated"
+    assert context.quality["identity_provenance"] == provenance
+    assert model.model_card["identity_provenance"] == provenance
+    assert context.metadata.warnings == ("synthetic partial coverage warning",)
+
+
+def test_partial_scoring_rejects_bad_time_graph_and_missing_history():
+    bad_time = make_context(
+        make_snapshot(
+            status="partial",
+            window_start=datetime(2014, 7, 2, tzinfo=timezone.utc),
+        ),
+        status="partial",
+    )
+    with pytest.raises(ValueError, match="six calendar months"):
+        score_pairs(bad_time, [("dev:a", "dev:b")], make_bundle())
+
+    bad_graph = make_context(
+        make_snapshot(
+            status="partial",
+            social_edges=({"src": "dev:a", "dst": "dev:missing", "weight": 1},),
+        ),
+        status="partial",
+    )
+    with pytest.raises(ValueError, match="endpoints"):
+        score_pairs(bad_graph, [("dev:a", "dev:b")], make_bundle())
+
+    missing_history = make_context(
+        make_snapshot(
+            status="partial",
+            social_edges=({"src": "dev:a", "dst": "dev:b", "weight": 1},),
+        ),
+        status="partial",
+    )
+    with pytest.raises(ValueError, match="include every current ML snapshot social edge"):
+        score_pairs(missing_history, [("dev:a", "dev:c")], make_bundle())
+
+
+@pytest.mark.parametrize("status", ["error", "unsupported", "unknown"])
+def test_non_ml_context_statuses_are_rejected(status):
+    context = make_context(status=status)
+
+    with pytest.raises(ValueError, match="status must be 'ok' or 'partial'"):
         score_pairs(context, [("dev:a", "dev:b")], make_bundle())
+
+
+@pytest.mark.parametrize("status", ["error", "unsupported", "unknown"])
+def test_non_ml_snapshot_statuses_are_rejected(status):
+    context = make_context(make_snapshot(status=status))
+
+    with pytest.raises(ValueError, match="status must be 'ok' or 'partial'"):
+        score_pairs(context, [("dev:a", "dev:b")], make_bundle())
+
+
+@pytest.mark.parametrize(
+    ("context_provenance", "model_provenance", "message"),
+    [
+        (
+            SYNTHETIC_IDENTITY_PROVENANCE,
+            {"identity_policy": "strict_historical"},
+            "missing required fields",
+        ),
+        (
+            None,
+            SYNTHETIC_IDENTITY_PROVENANCE,
+            "context.quality.identity_provenance is missing or invalid",
+        ),
+        (
+            {
+                **SYNTHETIC_IDENTITY_PROVENANCE,
+                "sha_reference_version": "rxjava-sha-account-2026-12-06-v1",
+                "sha_reference_manifest_hash": "0" * 64,
+                "sha_observed_on": "2026-12-06",
+            },
+            {
+                **SYNTHETIC_IDENTITY_PROVENANCE,
+                "sha_reference_version": "rxjava-sha-account-2026-12-06-v1",
+                "sha_reference_manifest_hash": "7cb87a044563055b5c51541379778c1fe4d13d412af184c773486e0b9ed09852",
+                "sha_observed_on": "2026-12-06",
+            },
+            "incompatible SHA reference provenance",
+        ),
+    ],
+)
+def test_missing_or_incompatible_identity_provenance_is_unavailable(
+    context_provenance, model_provenance, message, monkeypatch
+):
+    context = make_context(quality={"identity_provenance": context_provenance})
+    model = make_bundle(card_changes={"identity_provenance": model_provenance})
+    calls = []
+    monkeypatch.setattr(
+        model.model,
+        "predict_proba",
+        lambda features: calls.append(features),
+    )
+
+    result = score_pairs(context, [("dev:a", "dev:b")], model)[0]
+
+    assert result.score is None
+    assert result.score_type == "unavailable"
+    assert result.eligible is True
+    assert message in result.reason
+    assert calls == []
+
+
+def test_model_and_context_identity_policies_must_match():
+    retrospective = {
+        "identity_policy": "retrospective_sha_standardization",
+        "sha_reference_version": "rxjava-sha-account-2026-12-06-v1",
+        "sha_reference_manifest_hash": "7cb87a044563055b5c51541379778c1fe4d13d412af184c773486e0b9ed09852",
+        "sha_observed_on": "2026-12-06",
+    }
+    context = make_context(quality={"identity_provenance": SYNTHETIC_IDENTITY_PROVENANCE})
+    model = make_bundle(card_changes={"identity_provenance": retrospective})
+
+    result = score_pairs(context, [("dev:a", "dev:b")], model)[0]
+
+    assert result.score is None
+    assert result.score_type == "unavailable"
+    assert "identity policies do not match" in result.reason
 
 
 @pytest.mark.parametrize(
