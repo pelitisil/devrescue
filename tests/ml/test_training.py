@@ -25,8 +25,8 @@ from devrescue.ml.training import (
 
 IDENTITY_PROVENANCE = {
     "identity_policy": "retrospective_sha_standardization",
-    "sha_reference_version": "v1",
-    "sha_reference_manifest_hash": "a" * 64,
+    "sha_reference_version": "rxjava-sha-account-2026-12-06-v1",
+    "sha_reference_manifest_hash": "7cb87a044563055b5c51541379778c1fe4d13d412af184c773486e0b9ed09852",
     "observed_until": "2015-07-01T00:00:00Z",
     "sha_observed_on": "2026-12-06",
 }
@@ -728,25 +728,31 @@ def test_non_object_identity_provenance_is_rejected():
         refit_and_evaluate(dataset, read_ml_config())
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("sha_reference_version", "rxjava-sha-account-2026-12-06-v2", "sha_reference_version"),
+        ("sha_reference_manifest_hash", "a" * 64, "sha_reference_manifest_hash"),
+    ],
+)
 def test_invalid_retrospective_provenance_is_rejected_before_random_forest_fit(
-    monkeypatch,
+    monkeypatch, field, value, message
 ):
     dataset = make_dataset()
-    provenance = {
-        **IDENTITY_PROVENANCE,
-        "sha_reference_manifest_hash": "invalid",
-    }
+    provenance = {**IDENTITY_PROVENANCE, field: value}
     dataset = replace(
         dataset,
         quality={**dataset.quality, "identity_provenance": provenance},
     )
+    original_quality = deepcopy(dataset.quality)
 
     def unexpected_fit(*args, **kwargs):
         raise AssertionError("invalid provenance must be rejected before RF fitting")
 
     monkeypatch.setattr(RandomForestClassifier, "fit", unexpected_fit)
-    with pytest.raises(ValueError, match="sha_reference_manifest_hash"):
+    with pytest.raises(ValueError, match=message):
         refit_and_evaluate(dataset, read_ml_config())
+    assert dataset.quality == original_quality
 
 
 def test_test_label_changes_only_test_evaluation_not_threshold_or_final_model():
