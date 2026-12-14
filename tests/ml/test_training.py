@@ -23,6 +23,14 @@ from devrescue.ml.training import (
     refit_and_evaluate,
 )
 
+IDENTITY_PROVENANCE = {
+    "identity_policy": "retrospective_sha_standardization",
+    "sha_reference_version": "rxjava-sha-account-2026-12-06-v1",
+    "sha_reference_manifest_hash": "7cb87a044563055b5c51541379778c1fe4d13d412af184c773486e0b9ed09852",
+    "observed_until": "2015-07-01T00:00:00Z",
+    "sha_observed_on": "2026-12-06",
+}
+
 
 def read_ml_config():
     path = Path(__file__).resolve().parents[2] / "config" / "ml.json"
@@ -604,7 +612,12 @@ def test_refit_evaluation_and_model_card_follow_bundle_contract():
     assert result.model_card["identity_map_version"] is None
     assert result.model_card["source_file_version"] is None
     assert result.model_card["real_data_integration"] is None
-    assert any("open dependency" in message for message in result.model_card["limitations"])
+    assert result.model_card["identity_provenance"] is None
+    assert any(
+        "identity_provenance is absent" in message
+        for message in result.model_card["limitations"]
+    )
+    assert all("open dependency" not in message for message in result.model_card["limitations"])
     assert result.model_card["probability_calibration"] == "uncalibrated"
     assert result.model_card["source_metadata"]["train_a"] == dataset.quality["periods"]["train_a"]["metadata"]
     assert set(result.model_card["package_versions"]) == {
@@ -635,6 +648,111 @@ def test_explicit_dataset_quality_versions_and_integration_are_preserved():
         "status": "completed",
         "provider": "test-provider",
     }
+
+
+def test_partial_identity_provenance_is_preserved_and_reported_as_incomplete():
+    dataset = make_dataset()
+    provenance = {"identity_policy": "strict_historical"}
+    quality = {**dataset.quality, "identity_provenance": provenance}
+    dataset = replace(dataset, quality=quality)
+    original_quality = deepcopy(dataset.quality)
+
+    result = refit_and_evaluate(dataset, read_ml_config())
+
+    assert result.model_card["identity_provenance"] == provenance
+    assert result.model_card["identity_provenance"] is not provenance
+    assert dataset.quality == original_quality
+    assert any(
+        "identity_provenance is incomplete" in message
+        and "sha_reference_version" in message
+        for message in result.model_card["limitations"]
+    )
+
+
+def test_strict_historical_allows_null_sha_provenance_and_preserves_it():
+    dataset = make_dataset()
+    provenance = {
+        "identity_policy": "strict_historical",
+        "sha_reference_version": None,
+        "sha_reference_manifest_hash": None,
+        "observed_until": None,
+        "sha_observed_on": None,
+    }
+    dataset = replace(
+        dataset,
+        quality={**dataset.quality, "identity_provenance": provenance},
+    )
+
+    result = refit_and_evaluate(dataset, read_ml_config())
+
+    assert result.model_card["identity_provenance"] == provenance
+    assert any(
+        "identity_provenance is incomplete" in message
+        and "sha_reference_version" in message
+        and "sha_observed_on" in message
+        and "observed_until" in message
+        for message in result.model_card["limitations"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("identity_policy", [], "identity_policy"),
+        ("sha_reference_version", "v2", "sha_reference_version"),
+        ("sha_reference_manifest_hash", "not-a-hash", "sha_reference_manifest_hash"),
+        ("observed_until", "2015-07-01", "observed_until"),
+        ("sha_observed_on", "2026-02-30", "sha_observed_on"),
+    ],
+)
+def test_invalid_identity_provenance_is_rejected_with_field_name(field, value, message):
+    dataset = make_dataset()
+    provenance = {**IDENTITY_PROVENANCE, field: value}
+    dataset = replace(
+        dataset,
+        quality={**dataset.quality, "identity_provenance": provenance},
+    )
+
+    with pytest.raises(ValueError, match=message):
+        refit_and_evaluate(dataset, read_ml_config())
+
+
+def test_non_object_identity_provenance_is_rejected():
+    dataset = make_dataset()
+    dataset = replace(
+        dataset,
+        quality={**dataset.quality, "identity_provenance": ["not", "an", "object"]},
+    )
+
+    with pytest.raises(ValueError, match="identity_provenance must be an object"):
+        refit_and_evaluate(dataset, read_ml_config())
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("sha_reference_version", "rxjava-sha-account-2026-12-06-v2", "sha_reference_version"),
+        ("sha_reference_manifest_hash", "a" * 64, "sha_reference_manifest_hash"),
+    ],
+)
+def test_invalid_retrospective_provenance_is_rejected_before_random_forest_fit(
+    monkeypatch, field, value, message
+):
+    dataset = make_dataset()
+    provenance = {**IDENTITY_PROVENANCE, field: value}
+    dataset = replace(
+        dataset,
+        quality={**dataset.quality, "identity_provenance": provenance},
+    )
+    original_quality = deepcopy(dataset.quality)
+
+    def unexpected_fit(*args, **kwargs):
+        raise AssertionError("invalid provenance must be rejected before RF fitting")
+
+    monkeypatch.setattr(RandomForestClassifier, "fit", unexpected_fit)
+    with pytest.raises(ValueError, match=message):
+        refit_and_evaluate(dataset, read_ml_config())
+    assert dataset.quality == original_quality
 
 
 def test_test_label_changes_only_test_evaluation_not_threshold_or_final_model():
@@ -842,6 +960,13 @@ def test_main_entry_validates_ml_configuration_before_refit(tmp_path, monkeypatc
 def test_main_entry_trains_saves_and_reloads_real_bundle_in_temporary_paths(tmp_path):
     config = make_project_config(tmp_path)
     dataset = make_dataset()
+    dataset = replace(
+        dataset,
+        quality={
+            **dataset.quality,
+            "identity_provenance": deepcopy(IDENTITY_PROVENANCE),
+        },
+    )
     original_dataset = deepcopy(dataset)
 
     saved = training.train_and_evaluate(dataset, config)
@@ -859,6 +984,8 @@ def test_main_entry_trains_saves_and_reloads_real_bundle_in_temporary_paths(tmp_
     assert loaded.feature_columns == saved.feature_columns == FEATURE_COLUMNS
     assert loaded.feature_schema_version == saved.feature_schema_version == SCHEMA_VERSION
     assert loaded.model_card == saved.model_card
+    assert saved.model_card["identity_provenance"] == IDENTITY_PROVENANCE
+    assert loaded.model_card["identity_provenance"] == IDENTITY_PROVENANCE
     assert loaded.evaluation == saved.evaluation
     probe = [[0.25] * len(FEATURE_COLUMNS), [0.75] * len(FEATURE_COLUMNS)]
     assert loaded.model.predict_proba(probe) == pytest.approx(
