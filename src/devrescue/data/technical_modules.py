@@ -97,7 +97,12 @@ def extract_java_package(path: str, source_root: str) -> str:
 
     relative_path = path[len(prefix) :]
     package_path, separator, filename = relative_path.rpartition("/")
-    if not separator or not package_path or not filename:
+    if (
+        not separator
+        or not package_path
+        or not filename
+        or any(not part or part in {".", ".."} for part in package_path.split("/"))
+    ):
         raise ValueError("Java source path does not contain a package directory.")
 
     return package_path.replace("/", ".")
