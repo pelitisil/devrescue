@@ -1,13 +1,18 @@
-# Kişi 2 gerçek teknik giriş kabulü — 13 Aralık 2026
+# Kişi 2 gerçek teknik giriş ve birleşik akış kabulü
 
 ## Sonuç ve kapsam
 
-Beklenen girdi bağımlılığı gelmiştir. PR #23 develop'a birleşmiş; inceleme
-`aedd7c57ed7a39291db4fd5aeb956b2bfd0bee0e` commitine sabitlenmiştir.
-Girdi paketi ve mevcut tüketici sonuçları bağımsız olarak yeniden doğrulandı.
-Gerçek veri kontrolünde Kişi 2 path/modül kodunda bir kusur bulundu ve dar bir
-düzeltme adayı hazırlandı. Aşağıdaki yeni sonuçlar bu adaya aittir; develop'ta
-henüz uygulanmış veya birleşmiş sayılmaz. Tam ML/RF kabulü değildir.
+Teknik giriş paketi PR #23 ile, aşağıda açıklanan path/modül düzeltmesi PR #24
+ile develop'a birleşmiştir. PR #24 sonrası sonuçlar 3.464 katkı, 72 teknik
+geliştirici, 56 modül ve 340 teknik kenardır. İlk paket incelemesinin tabanı
+`aedd7c57ed7a39291db4fd5aeb956b2bfd0bee0e`, düzeltmenin birleştiği commit
+`572c9d40b4f0a693c63f6d1296f3e084fd8ea66d` olarak korunur.
+
+15 Aralık kontrolünde develop `efc312fb232c1f8822f7fcd7965c64d11a6aca25`,
+birleşik sağlayıcının PR #25 başı ise
+`cd95371b84abf76fd3d6371ba4fe8476f166fde0` idi. PR #25 henüz develop'a
+birleşmemiştir. Sağlayıcı dalındaki teknik kabul kontrolleri aşağıda ayrı
+kaydedilir; bu belge ML/RF veya yorum gözlem tamlığı kabulü değildir.
 
 ## Paket ve kaynak doğrulaması
 
@@ -47,7 +52,7 @@ yalnız iki modül adını metinde değiştirmekten ibaret değildir.
 
 ## Gerçek veri önce/sonra
 
-| Ölçüm | Mevcut develop | Düzeltme adayı |
+| Ölçüm | PR #24 öncesi | PR #24 sonrası |
 | --- | ---: | ---: |
 | Modülü bilinen kapsam commit'i | 2.298 | 2.267 |
 | Katkı üreten commit | 2.058 | 2.029 |
@@ -130,3 +135,56 @@ Ek bulgu: Ham arşivde C anında/sonrasında 105 PR yorumu vardır; son yorum
 Doğru ifade, ilgili hedef ufkun eksiksizliğinin doğrulanamadığıdır. Son yorum
 zamanı da otomatik observed_until değildir. Negatif etiket ve RF eğitimi bu
 Kişi 2 incelemesinde üretilmemiştir; observed_until=null değiştirilmemiştir.
+
+
+## 15 Aralık 2026 — PR #25 teknik tüketici kabulü
+
+### İncelenen sürüm ve değişiklik sınırı
+
+PR #25'in `cd95371b84abf76fd3d6371ba4fe8476f166fde0` başı incelendi.
+Önceden teknik olarak karşılaştırılan
+`2fee12e7f96940a2575466223ade148ddf675e09` ile bu baş arasındaki değişiklikler
+yalnız `docs/contracts.md` ve `docs/decisions.md` dosyalarındadır.
+Sağlayıcı, teknik tüketici ve grafik kodu bu iki sürüm arasında değişmemiştir.
+
+Önceki gerçek kaynak JSON ve sabit SHA referansı karşılaştırmasında beş
+kesimin H/R12/F6 sayıları Kişi 2 referanslarıyla eşleşmişti. O koşuda kaynak
+arşiv ZIP'i ve Zenodo metadata dosyası mevcut olmadığından tam
+`verify_source_manifest` giriş denetimi çalıştırılmamış, yalnız kaynak JSON
+hash'i ve SHA referansı doğrulanmıştı. Bu kısıt korunur. 15 Aralık koşusu
+gerçek arşivin yeniden çalıştırılması veya tam kaynak manifest kabulü değildir.
+
+### Bu koşuda çalıştırılan kontroller
+
+Python 3.12 / Linux üzerinde PR #25 dosyalarıyla:
+
+- `python -m pytest tests/data tests/graphs tests/integration -q`:
+  **495 passed**.
+- `python -m pytest -q`: **793 passed, 1 failed**.
+- `python -m ruff check .`: **All checks passed**.
+
+Veri testleri, birleşik sağlayıcının sentetik manifest doğrulamasını,
+kesim sınırındaki olayların dışlanmasını, ayrı hedef yorumlarını, strict ve
+retrospektif politikaların ayrımını, hesap çakışmalarını ve kalite/provenansın
+korunmasını içerir. Gerçek veri dosyaları bu ortamda bulunmadığından bunlar
+yeni bir gerçek veri tam yükleme kanıtı diye sunulmaz.
+
+Tek başarısız test:
+`tests/ml/test_artifacts.py::test_network_paths_are_not_loaded`.
+Linux'ta Windows UNC yolu için beklenen "local filesystem" hata mesajı yerine
+dosya bulunamadı mesajı dönmektedir. İlgili ML kodu ve test PR #25'te
+değişmemiştir; bu bulgu teknik sağlayıcının değiştirdiği dosyalarda değildir.
+Kişi 2 bu incelemede ML dosyalarını değiştirmemiştir. Tam depo yeşil kabulü
+verilmemiştir.
+
+### Kabul ve kalan bağımlılıklar
+
+- Kişi 2 teknik tüketicisi ve H/R12/F6 arayüzü, incelenen sağlayıcı dalıyla
+  uyumludur. Önceki gerçek veri karşılaştırmasının sürüm bağı korunmuştur.
+- `partial`, çözülemeyen kimlik/modül uyarıları, tam SHA sürümü ve manifest
+  hash'i taşınır. Eksik kenarlar gerçek ilişkisizlik kanıtı sayılmaz.
+- `observed_until=null` ve `INCOMPLETE_HORIZON` korunur. Proxy kararı
+  beklemektedir; bu inceleme yapay gözlem tarihi veya negatif etiket üretmez.
+- PR #25'in develop'a birleşmesi ve birleşen sürümde son kontrol beklenir.
+  Kişi 3'ün kontrollü partial kabulü, model kartı ve RF değerlendirmesi kendi
+  kapsamındadır. Bu belge bunları tamamlanmış göstermez.
