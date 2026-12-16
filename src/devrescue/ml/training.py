@@ -5,7 +5,7 @@ import platform
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from importlib.metadata import version
 from numbers import Real
 from typing import Any
@@ -24,6 +24,8 @@ _CANONICAL_PERIODS = canonical_split_periods()
 _PERIOD_ORDER = tuple(period.name for period in _CANONICAL_PERIODS)
 _TRAIN_SPLITS = frozenset(("train_a", "train_b"))
 _DATE_VALIDATION_SPLITS = ("train_a", "train_b", "validation")
+SHA_REFERENCE_VERSION = "rxjava-sha-account-2026-12-06-v1"
+SHA_REFERENCE_MANIFEST_HASH = "7cb87a044563055b5c51541379778c1fe4d13d412af184c773486e0b9ed09852"
 _RF_PARAMETERS = {
     "n_estimators": 300,
     "max_depth": 8,
@@ -143,6 +145,11 @@ def refit_and_evaluate(
 ) -> ModelBundle:
     _validate_ml_config(ml_config)
     _validate_refit_config(ml_config)
+    if not isinstance(dataset, TemporalDataset):
+        raise ValueError("dataset must be a TemporalDataset.")
+    if not isinstance(dataset.quality, dict):
+        raise ValueError("dataset.quality must be an object.")
+    quality_metadata = _model_card_quality_metadata(dataset.quality)
 
     selection = fit_and_select_threshold(dataset, ml_config)
     canonical_periods = {period.name: period for period in _CANONICAL_PERIODS}
@@ -260,7 +267,7 @@ def refit_and_evaluate(
         "sampling": deepcopy(sampled.quality["sampling"]),
         "final_fit_class_counts": final_class_counts,
         "source_metadata": source_metadata,
-        **_model_card_quality_metadata(dataset.quality),
+        **quality_metadata,
         "identity_standardization_assumption": (
             "Historical link prediction uses backward-standardized identities; "
             "identity observation time is not treated as historical event time."
@@ -388,15 +395,107 @@ def _model_card_quality_metadata(quality: Mapping[str, object]) -> Row:
         for key in keys
     }
     missing = [key for key, value in values.items() if value is None]
-    limitations = [
-        "contracts/types.py does not define these dataset.quality fields; "
-        "their shared contract remains an open dependency."
-    ]
+    limitations = []
     if missing:
         limitations.append(
             f"dataset.quality does not provide values for: {', '.join(missing)}."
         )
-    return {**values, "limitations": limitations}
+
+    provenance_fields = (
+        "identity_policy",
+        "sha_reference_version",
+        "sha_reference_manifest_hash",
+        "observed_until",
+        "sha_observed_on",
+    )
+    provenance_value = quality.get("identity_provenance")
+    if provenance_value is not None and not isinstance(provenance_value, Mapping):
+        raise ValueError("dataset.quality.identity_provenance must be an object.")
+
+    provenance = (
+        deepcopy(dict(provenance_value))
+        if isinstance(provenance_value, Mapping)
+        else None
+    )
+    missing_provenance = (
+        list(provenance_fields)
+        if provenance is None
+        else [
+            field
+            for field in provenance_fields
+            if field not in provenance or provenance[field] is None
+        ]
+    )
+    if provenance is not None:
+        _validate_identity_provenance(provenance)
+    if missing_provenance:
+        if provenance is None:
+            limitations.append(
+                "dataset.quality.identity_provenance is absent; identity provenance "
+                f"is not recorded for this model (missing: {', '.join(missing_provenance)})."
+            )
+        else:
+            limitations.append(
+                "dataset.quality.identity_provenance is incomplete; "
+                f"missing fields: {', '.join(missing_provenance)}."
+            )
+    return {
+        **values,
+        "identity_provenance": provenance,
+        "limitations": limitations,
+    }
+
+
+def _validate_identity_provenance(provenance: Mapping[str, object]) -> None:
+    policy = provenance.get("identity_policy")
+    if policy is not None and (
+        not isinstance(policy, str)
+        or policy
+        not in ("strict_historical", "retrospective_sha_standardization")
+    ):
+        raise ValueError(
+            "dataset.quality.identity_provenance.identity_policy must be "
+            "'strict_historical' or 'retrospective_sha_standardization'."
+        )
+
+    if provenance.get("observed_until") is not None:
+        _parse_utc(
+            provenance["observed_until"],
+            "dataset.quality.identity_provenance.observed_until",
+        )
+
+    sha_values = (
+        provenance.get("sha_reference_version"),
+        provenance.get("sha_reference_manifest_hash"),
+        provenance.get("sha_observed_on"),
+    )
+    if policy == "retrospective_sha_standardization" or any(
+        value is not None for value in sha_values
+    ):
+        version_value, manifest_hash, observed_on = sha_values
+        if version_value is not None and version_value != SHA_REFERENCE_VERSION:
+            raise ValueError(
+                "dataset.quality.identity_provenance.sha_reference_version must be "
+                f"'{SHA_REFERENCE_VERSION}'."
+            )
+        if manifest_hash is not None and manifest_hash != SHA_REFERENCE_MANIFEST_HASH:
+            raise ValueError(
+                "dataset.quality.identity_provenance.sha_reference_manifest_hash "
+                f"must be '{SHA_REFERENCE_MANIFEST_HASH}'."
+            )
+        if observed_on is not None:
+            try:
+                valid_observed_on = (
+                    isinstance(observed_on, str)
+                    and date.fromisoformat(observed_on).isoformat() == observed_on
+                )
+            except ValueError:
+                valid_observed_on = False
+            if not valid_observed_on:
+                raise ValueError(
+                    "dataset.quality.identity_provenance.sha_observed_on "
+                    "must be a valid ISO 8601 calendar date (YYYY-MM-DD)."
+                )
 
 
 def _parse_utc(value: object, field: str) -> datetime:

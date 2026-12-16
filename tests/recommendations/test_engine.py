@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import numpy as np
@@ -31,6 +32,12 @@ from devrescue.recommendations.engine import (
 CUTOFF = datetime(2015, 8, 6, 0, 0, 0, tzinfo=UTC)
 R12_START = datetime(2014, 8, 6, 0, 0, 0, tzinfo=UTC)
 F6_START = datetime(2015, 2, 6, 0, 0, 0, tzinfo=UTC)
+SYNTHETIC_IDENTITY_PROVENANCE = {
+    "identity_policy": "strict_historical",
+    "sha_reference_version": None,
+    "sha_reference_manifest_hash": None,
+    "sha_observed_on": None,
+}
 
 
 def _meta(
@@ -438,6 +445,7 @@ def test_make_score_provider_integrates_with_trained_rf_model():
             "feature_columns": list(FEATURE_COLUMNS),
             "feature_schema_version": SCHEMA_VERSION,
             "final_refit_periods": ["train_a", "train_b", "validation"],
+            "identity_provenance": dict(SYNTHETIC_IDENTITY_PROVENANCE),
             "periods": {
                 "train_a": {
                     "feature_start": "2013-01-01T00:00:00Z",
@@ -480,6 +488,10 @@ def test_make_score_provider_integrates_with_trained_rf_model():
             {"developer_id": "dev:a", "module_id": "module:shared", "weight": 5},
             {"developer_id": "dev:b", "module_id": "module:shared", "weight": 5},
         ),
+    )
+    context = replace(
+        context,
+        quality={"identity_provenance": dict(SYNTHETIC_IDENTITY_PROVENANCE)},
     )
     removal = _make_removal(
         "dev:a",

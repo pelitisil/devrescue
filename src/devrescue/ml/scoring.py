@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from numbers import Integral
 
 import numpy as np
@@ -15,9 +15,15 @@ from contracts.types import (
     ModelBundle,
     PairScore,
 )
-from devrescue.ml.candidates import _canonical_pairs, _identifier, _validate_ml_snapshot
+from devrescue.ml.candidates import (
+    _canonical_pairs,
+    _identifier,
+    _validate_ml_snapshot,
+    _validate_ml_status,
+)
 from devrescue.ml.features import compute_pair_features
 from devrescue.ml.splits import canonical_split_periods
+from devrescue.ml.training import SHA_REFERENCE_MANIFEST_HASH, SHA_REFERENCE_VERSION
 
 _FINAL_REFIT_PERIODS = ("train_a", "train_b", "validation")
 
@@ -35,8 +41,7 @@ def score_pairs(
     snapshot = context.ml_snapshot
     if metadata.schema_version != SCHEMA_VERSION:
         raise ValueError("context.metadata.schema_version must match the current schema.")
-    if metadata.status != "ok":
-        raise ValueError("context metadata status must be 'ok' for ML scoring.")
+    _validate_ml_status(metadata.status, "context metadata")
     if not _is_utc_datetime(metadata.analysis_cutoff):
         raise ValueError("context.metadata.analysis_cutoff must be a timezone-aware UTC datetime.")
 
@@ -94,7 +99,11 @@ def score_pairs(
         else None
     )
     unavailable_reason = (
-        _model_unavailability_reason(model, snapshot.metadata.analysis_cutoff)
+        _model_unavailability_reason(
+            model,
+            snapshot.metadata.analysis_cutoff,
+            context.quality,
+        )
         if eligible_pairs
         else None
     )
@@ -163,7 +172,9 @@ def score_pairs(
 
 
 def _model_unavailability_reason(
-    bundle: ModelBundle | None, inference_cutoff: datetime
+    bundle: ModelBundle | None,
+    inference_cutoff: datetime,
+    context_quality: object,
 ) -> str | None:
     if not isinstance(bundle, ModelBundle):
         return "a compatible ModelBundle is unavailable."
@@ -185,6 +196,9 @@ def _model_unavailability_reason(
         or bundle.model_card.get("feature_schema_version") != SCHEMA_VERSION
     ):
         return "model_card feature_schema_version does not match the current schema."
+    provenance_reason = _identity_provenance_reason(context_quality, bundle.model_card)
+    if provenance_reason is not None:
+        return provenance_reason
 
     model = bundle.model
     predict_proba = getattr(model, "predict_proba", None)
@@ -220,6 +234,62 @@ def _model_unavailability_reason(
     if cutoff_reason is not None:
         return cutoff_reason
     return None
+
+
+def _identity_provenance_reason(context_quality: object, model_card: Mapping) -> str | None:
+    if not isinstance(context_quality, Mapping):
+        return "context.quality must provide identity provenance for model scoring."
+    context_provenance = context_quality.get("identity_provenance")
+    model_provenance = model_card.get("identity_provenance")
+    if not isinstance(context_provenance, Mapping):
+        return "context.quality.identity_provenance is missing or invalid."
+    if not isinstance(model_provenance, Mapping):
+        return "model_card.identity_provenance is missing or invalid."
+
+    fields = (
+        "identity_policy",
+        "sha_reference_version",
+        "sha_reference_manifest_hash",
+        "sha_observed_on",
+    )
+    for label, provenance in (
+        ("context.quality.identity_provenance", context_provenance),
+        ("model_card.identity_provenance", model_provenance),
+    ):
+        missing = [field for field in fields if field not in provenance]
+        if missing:
+            return f"{label} is missing required fields: {', '.join(missing)}."
+        policy = provenance["identity_policy"]
+        if policy not in ("strict_historical", "retrospective_sha_standardization"):
+            return f"{label}.identity_policy is missing or unsupported."
+        reference_version = provenance["sha_reference_version"]
+        manifest_hash = provenance["sha_reference_manifest_hash"]
+        observed_on = provenance["sha_observed_on"]
+        if reference_version is None and manifest_hash is None:
+            if policy != "strict_historical" or observed_on is not None:
+                return f"{label} has incomplete SHA reference provenance."
+        elif (
+            reference_version != SHA_REFERENCE_VERSION
+            or manifest_hash != SHA_REFERENCE_MANIFEST_HASH
+        ):
+            return f"{label} has incompatible SHA reference provenance."
+        elif not _valid_observed_on(observed_on):
+            return f"{label}.sha_observed_on is missing or invalid."
+
+    if context_provenance["identity_policy"] != model_provenance["identity_policy"]:
+        return "model and context identity policies do not match."
+    if any(context_provenance[field] != model_provenance[field] for field in fields[1:]):
+        return "model and context SHA reference provenance do not match."
+    return None
+
+
+def _valid_observed_on(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        return date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
 
 
 def _training_horizon_reason(model_card: Mapping, inference_cutoff: datetime) -> str | None:

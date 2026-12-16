@@ -19,6 +19,12 @@ from devrescue.ml.scoring import score_pairs
 from devrescue.ml.splits import canonical_split_periods
 
 UTC = timezone.utc
+SYNTHETIC_IDENTITY_PROVENANCE = {
+    "identity_policy": "strict_historical",
+    "sha_reference_version": None,
+    "sha_reference_manifest_hash": None,
+    "sha_observed_on": None,
+}
 CUTOFF = datetime(2015, 1, 1, tzinfo=UTC)
 F6_START = datetime(2014, 7, 1, tzinfo=UTC)
 R12_START = datetime(2014, 1, 1, tzinfo=UTC)
@@ -129,6 +135,7 @@ def _model_bundle(feature_vectors):
             "feature_schema_version": SCHEMA_VERSION,
             "final_refit_periods": ["train_a", "train_b", "validation"],
             "periods": periods,
+            "identity_provenance": dict(SYNTHETIC_IDENTITY_PROVENANCE),
         },
         evaluation={},
         artifact_paths={},
@@ -215,7 +222,10 @@ def test_real_graph_snapshots_flow_through_ml_candidates_features_and_scoring():
         technical_active_snapshot=technical_active,
         ml_snapshot=ml_snapshot,
         history_social_pairs=historical_pairs,
-        quality={"coverage_complete": True},
+        quality={
+            "coverage_complete": True,
+            "identity_provenance": dict(SYNTHETIC_IDENTITY_PROVENANCE),
+        },
         model_info={"model_id": bundle.model_id},
     )
     requested_pairs = [("dev:a", "dev:b"), *candidates]
