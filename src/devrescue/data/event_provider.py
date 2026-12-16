@@ -237,10 +237,25 @@ def _raw_social_inputs(clean):
     )
 
 
-def _canonical_endpoints(raw, snapshot, inputs):
+@dataclass(frozen=True)
+class _SocialResolution:
+    """Only canonical_id identifies a verified account. The cleaner also needs exclusions."""
+
+    canonical_id: str | None = None
+    reason: str | None = None
+    excluded_login: str | None = None
+    login_only: str | None = None
+
+    @property
+    def endpoint(self) -> str | None:
+        if self.excluded_login:
+            return f"dev:{self.excluded_login}"
+        return self.canonical_id or self.login_only
+
+
+def _canonical_resolver(raw, snapshot, inputs):
+    """Share the cutoff-local resolution decisions with the internal evidence audit."""
     strict = {r.raw_author_key: r.developer_id for r in snapshot.resolutions}
-    owners = {r.source_path: r for r in raw.pr_owners}
-    commenters = {r.source_path: r for r in raw.commenters}
     canonical = inputs["canonical"]
     excluded = inputs["excluded_accounts"]
     reserved = {
@@ -272,12 +287,12 @@ def _canonical_endpoints(raw, snapshot, inputs):
     def resolve(observation, key, id_path):
         fallback = strict.get(key.lower())
         if fallback is None or observation is None or observation.created_at >= snapshot.cutoff:
-            return None, None
+            return _SocialResolution()
         if observation.raw_author_key.lower() != key.lower():
-            return None, None
+            return _SocialResolution()
         login = fallback.removeprefix("dev:")
         if login in conflicts:
-            return None, "login_account_conflict"
+            return _SocialResolution(reason="login_account_conflict")
         account = observation.github_account_id
         if (
             account is not None
@@ -286,33 +301,41 @@ def _canonical_endpoints(raw, snapshot, inputs):
             and type(account.value) is int
             and account.value > 0
         ):
-            if account.value in excluded:
-                return f"dev:{excluded[account.value]}", None
             if account.value in canonical:
                 developer = canonical[account.value]
-                return developer, "canonical_account_unresolved" if developer is None else None
-            return fallback, None
+                return _SocialResolution(
+                    canonical_id=developer,
+                    reason="canonical_account_unresolved" if developer is None else None,
+                    excluded_login=excluded.get(account.value),
+                )
+            # A later login can be an event endpoint without belonging to fixed H(C).
+            return _SocialResolution(login_only=fallback)
         if login in reserved or login in claims:
-            return None, "unverified_login_account_link"
-        return fallback, None
+            return _SocialResolution(reason="unverified_login_account_link")
+        return _SocialResolution(login_only=fallback)
 
+    return resolve, conflicts
+
+
+def _canonical_endpoints(raw, snapshot, inputs):
+    resolve, conflicts = _canonical_resolver(raw, snapshot, inputs)
+    owners = {r.source_path: r for r in raw.pr_owners}
+    commenters = {r.source_path: r for r in raw.commenters}
     endpoints = {}
     rejection_reasons = {}
     for row in raw.comments:
         if row.created_at >= snapshot.cutoff:
             continue
         owner_path = row.source_path.rsplit(".comments[", 1)[0] + ".created_by"
-        commenter, commenter_reason = resolve(
+        commenter = resolve(
             commenters.get(row.source_path), row.raw_commenter_key, f"{row.source_path}.author.id"
         )
-        author, author_reason = resolve(
-            owners.get(owner_path), row.raw_author_key, f"{owner_path}.id"
-        )
-        endpoints[row.source_path] = commenter, author
-        if commenter_reason:
-            rejection_reasons[row.source_path, "unresolved_commenter"] = commenter_reason
-        if author_reason:
-            rejection_reasons[row.source_path, "unresolved_author"] = author_reason
+        author = resolve(owners.get(owner_path), row.raw_author_key, f"{owner_path}.id")
+        endpoints[row.source_path] = commenter.endpoint, author.endpoint
+        if commenter.reason:
+            rejection_reasons[row.source_path, "unresolved_commenter"] = commenter.reason
+        if author.reason:
+            rejection_reasons[row.source_path, "unresolved_author"] = author.reason
     return endpoints, rejection_reasons, conflicts
 
 
