@@ -1,5 +1,9 @@
 # Karar kaydı
 
+> **18 Aralık 2026 · Uygulama güncellemesi.** Aşağıdaki durum sütunu ve
+> 13 Aralık metni karar tarihindeki uygulamayı kaydeder. O tarihte bekleyen
+> ML değişikliklerinin güncel durumu belgenin sonundaki uygulama notundadır.
+
 | Tarih | Karar | Etkilenen roller | Durum |
 |---|---|---|---|
 | 2026-12-01 | PRD 1.3 ve schema 3 başlangıç alındı | Tümü | Kaynak kararı |
@@ -97,3 +101,19 @@ yer alır.
 
 Yeni karar: tarih, neden, eski/yeni davranış, etkilenen roller/dosyalar,
 sürüm ve doğrulama kanıtıyla eklenir. Test başarısına bakarak dönemler kaydırılmaz.
+
+## 2026-12-18 — 13 Aralık kararlarının uygulama durumu
+
+13 Aralık kaydında bekleyen SHA uyarlaması ve kontrollü `partial` kabulü
+`b830e4c` üzerinde doğrulandı.
+
+- PR #22 ile tam SHA sürümü ve sabit referans manifestinin SHA256 değeri
+  model kartı metadata denetimine bağlandı. PR #26 ile skorlama, model
+  kartındaki ve bağlamdaki kimlik politikasını ve referansı karşılaştırır.
+- PR #26 sonrasında doğrulamaları geçen `partial` girdilerle geçmiş aday ve
+  özellik üretimi çalışır. [Birleşik kabul kaydı](person1-acceptance.md)
+  `b830e4c` üzerindeki gerçek beş kesimi ve sentetik skorlama testlerini ayırır.
+- `observed_until=null` ve `INCOMPLETE_HORIZON` korunuyor. Son PR tarihine
+  dayanan kapsam önerisi hâlen karar bekliyor. `build_temporal_dataset`
+  bağlantısı hazır değil ve doğrulanmamış gözlem kapsamıyla gerçek eğitim
+  başlayamıyor. Yeni bir yöntem veya şema değişikliği yapılmadı.

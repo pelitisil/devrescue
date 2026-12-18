@@ -54,9 +54,31 @@ RxJava yorum kapsamının bitişi doğrulanmadığı için `observed_until=null`
 `rxjava_pr_comment_coverage_unverified` olarak kalır. Bu yüzey
 `PreparedSplit` veya negatif etiket üretmez. Mevcut ML sözleşmesi tamamlanmış
 hedef dönemi için doğrulanmış UTC bitiş zamanı ister.
-F6 görünümü `partial` durumunu taşır. Mevcut ML aday ve özellik tüketicileri
-`ok` beklediği için bu görünümü kabul etmez. Grafik doğrulama örneği,
-aday, özellik veya etiket üretimi çağırmaz.
+
+### 18 Aralık 2026 — Geçmiş ML tüketimi
+
+PR #22 ve #26 sonrasında şema, zaman, pencere ve grafik denetimlerinden
+geçen `partial` F6 girdilerinden aday ve özellik üretilebilir. Geçmiş sosyal
+çiftler H görünümünden alınır. Aşağıdaki örnek yukarıdaki `prepared` nesnesini
+kullanır ve hedef yorumlarına erişmez.
+
+```python
+from devrescue.ml.candidates import generate_candidates
+from devrescue.ml.features import compute_pair_features
+
+ctx = prepared.context
+pairs = generate_candidates(ctx.ml_snapshot, ctx.history_social_pairs)
+features = [compute_pair_features(ctx.ml_snapshot, pair) for pair in pairs]
+```
+
+`b830e4c` üzerindeki [birleşik doğrulamada](person1-acceptance.md) dört dönem
+ve C için toplam 6.198 aday ve 37.188 özellik değeri elde edildi. Tam SHA
+sürümü ve referans manifestinin SHA256 değeri [ortak sözleşmeyle](contracts.md)
+uyumludur. Kapsam uyarıları `ctx.metadata.warnings` ve teknik eksikler
+`ctx.quality["technical"]` ile birlikte yorumlanmalıdır.
+`build_temporal_dataset` hâlen `ModuleNotReady` üretir. Doğrulanmamış hedef
+kapsamı gerçek eğitimi engeller. Son PR tarihi proxy olarak kullanılmaz.
+[Yöntem belgesi](person1-data-methodology.md) iki zaman sınırını açıklar.
 
 ## PR #24 sonrası teknik doğrulama
 

@@ -175,17 +175,21 @@ veya grafik kenarı, gerçek dünyada sıfır katkı ya da ilişkisizlik kanıt�
 sayılmaz. Teknik kapsam uyarıları, çözülemeyen kimlikler ve modül eksiklikleri
 tüketicilere taşınır. Altı özellik ve mevcut Random Forest modeli korunur.
 
-Bu kural onaylandı, ancak mevcut ML doğrulayıcıları hâlâ `ok` bekler.
-Kişi 3 kontrollü `partial` kabulünü kendi tüketicilerinde uygulayacaktır.
-Geçmiş F6 grafiğinin uygunluğu ve gelecekteki hedef dönemin tamlığı ayrı
-değerlendirilir.
+**18 Aralık 2026 uygulama durumu.** 13 Aralık'ta bekleyen kontrollü
+`partial` kabulü PR #26 ile uygulandı. [Birleşik kontrolde](person1-acceptance.md)
+`b830e4c` üzerinde beş gerçek kesimde geçmiş aday ve özellik üretimi
+doğrulandı. Geçmiş F6 grafiğinin uygunluğu hedef dönemin tamlığını göstermez.
+`build_temporal_dataset` henüz `ModuleNotReady` üretir. Doğrulanmış kapsam
+olmaması gerçek etiketleme ve eğitimi engeller.
 
 ### SHA referansı ve geçmiş kanıtı
 
 Sabit referansın tam sürümü `rxjava-sha-account-2026-12-06-v1` ve manifest SHA256
 değeri `7cb87a044563055b5c51541379778c1fe4d13d412af184c773486e0b9ed09852` birlikte
-doğrulanır. Sağlayıcı bu çifti taşır. ML tüketicisi ve model kartı uyarlamasında
-aynı değerler korunur. `strict_historical` ve
+doğrulanır. Sağlayıcı bu çifti taşır. PR #22 ile model kartına aktarılan
+referans değerleri denetlenir. PR #26 ile skorlama, bağlam ve model kartındaki
+kimlik kökenini karşılaştırır. Gerçek sağlayıcıdan gelen değerlerle bu
+denetimler model eğitilmeden sınandı. `strict_historical` ve
 `retrospective_sha_standardization` ayrı politikalardır. `sha_observed_on`
 değeri tarihsel `available_at` olarak kullanılamaz.
 
