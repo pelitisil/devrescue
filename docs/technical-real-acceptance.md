@@ -10,8 +10,8 @@ geliştirici, 56 modül ve 340 teknik kenardır. İlk paket incelemesinin taban�
 
 15 Aralık kontrolünde develop `efc312fb232c1f8822f7fcd7965c64d11a6aca25`,
 birleşik sağlayıcının PR #25 başı ise
-`cd95371b84abf76fd3d6371ba4fe8476f166fde0` idi. PR #25 henüz develop'a
-birleşmemiştir. Sağlayıcı dalındaki teknik kabul kontrolleri aşağıda ayrı
+`cd95371b84abf76fd3d6371ba4fe8476f166fde0` idi. O incelemede PR #25 henüz
+develop'a birleşmemişti. Sağlayıcı dalındaki teknik kabul kontrolleri aşağıda ayrı
 kaydedilir; bu belge ML/RF veya yorum gözlem tamlığı kabulü değildir.
 
 ## Paket ve kaynak doğrulaması
@@ -188,3 +188,33 @@ verilmemiştir.
 - PR #25'in develop'a birleşmesi ve birleşen sürümde son kontrol beklenir.
   Kişi 3'ün kontrollü partial kabulü, model kartı ve RF değerlendirmesi kendi
   kapsamındadır. Bu belge bunları tamamlanmış göstermez.
+
+
+## 23 Aralık 2026 — Birleşen develop üzerinde teknik entegrasyon
+
+Beklenen PR #25 ve Kişi 2'nin şema türü düzeltmesini içeren PR #28
+develop'a birleşmiştir. Bu kontrol
+`7a3461f9809f560edd175c5a7efca4771a3107b5` commitine sabitlenmiştir.
+
+Python 3.12 / Linux üzerinde:
+
+- `python -m pytest tests/data tests/graphs tests/integration -q`:
+  **626 passed, 4 skipped**. Atlanan dört senaryo Windows NTFS junction
+  testleridir; bu ortam için çalıştırılmış sayılmaz.
+- `python -m ruff check .`: **All checks passed**.
+
+Bu koşu birleşmiş sağlayıcı, teknik tüketici, H/R12/F6 grafik arayüzü ve
+mevcut entegrasyon testlerinin uyumunu doğrular. PR #28 ile şema sürümü
+tam sayı 3 olarak denetlenir; 3.0 dahil uyumsuz türler reddedilir.
+Kişi 2'nin birleşik sağlayıcının develop'a gelmesini bekleyen teknik kod
+entegrasyonu adımı bu kapsamda tamamlanmıştır.
+
+Bu koşuda gerçek RxJava arşivi ve SHA referans dosyaları yeniden
+yüklenmemiştir; önceki gerçek veri sayıları yeni bir gerçek veri koşusu
+olarak sunulmaz. Tam pytest ve tam ürün/temiz kurulum kabulü yapılmamıştır.
+Önceki paket ve hash kayıtları korunur.
+
+Gözlem kapsamı kararı, gerçek negatif etiketler ve nihai RF deneyi ayrı
+ekip bağımlılıklarıdır. `observed_until=null`, eksik kapsam uyarıları ve
+`INCOMPLETE_HORIZON` sınırları geçerlidir. Bu teknik entegrasyon kabulü
+onları tamamlanmış veya veri kapsamını eksiksiz ilan etmez.
