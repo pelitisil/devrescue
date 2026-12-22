@@ -2,11 +2,15 @@
 
 **Beyza Ayan · V5-A · 18 Aralık 2026 · Ortak şema 3**
 
+> **23 Aralık güncellemesi.** §1–7 önceki kaydı ve o tarihte açık olan
+> işleri korur. Güncel veri teslimatı ve mutabakat §8–9'da yer alır.
+> Kişi 1'in paketleri akran incelemesine hazır. Ekip kabulü açık.
+
 Bu kayıt [Kişi 1 PRD 1.3](prd/01_Kisi_1_Veri_Kimlik.md) ile
 [Ortak PRD 1.3 §14–15](prd/00_Ortak_PRD_1_3.md) için mevcut kanıtı ve
 kalan işleri ayırır. [Yöntem belgesi](person1-data-methodology.md) ölçüm
 birimlerini, kaynak karşılaştırmasını ve yorumlama sınırlarını açıklar.
-**Nihai fiziksel teslimat, temiz kurulum ve ekip kabulü açıktır.**
+**18 Aralık'taki durum.** Nihai fiziksel teslimat, temiz kurulum ve ekip kabulü açıktı.
 
 ## 1. İncelenen sürümler ve kanıt sahipleri
 
@@ -215,3 +219,130 @@ belirler. Bir katmanda kanıt bulunması bütün ekibin geçişini onaylamaz.
 V5-B veri paketinin hazırlanması için gözlem proxy'sinin etkinleşmesi gerekmez.
 Son PR tarihi hâlen yalnız öneridir. Gerçek eğitim ve değerlendirme için
 gözlem kapsamı ile Kişi 3'ün dönemsel veri entegrasyonu ayrıca çözülmelidir.
+
+## 8. V5-B veri teslimatı · 23 Aralık 2026
+
+**Kişi 1'in gerçek veri paketi Zeynep'in incelemesine hazır.** Üretim
+`7a3461f9809f560edd175c5a7efca4771a3107b5` üzerinde yapıldı. Bu sürüm PR #25
+ve grafik şema denetimini ekleyen PR #28'i içeriyor. Her iki çalıştırmada
+çalışma ağacı temizdi. İki ayrı Python sürecinde `code.dirty=false`,
+`artifact_version=1` ve tamsayı `schema_version=3` doğrulandı.
+[Kurulum ve doğrulama kaydı](verification.md) komutları ve girdi özetlerini içerir.
+
+### İncelenecek iki yerel kopya
+
+| Kullanım | Paket kökü | Paket dışında saklanan manifest SHA256 |
+| --- | --- | --- |
+| Birincil | `C:\projects\devrescue\artifacts\person1-v5-7a3461f` | `a5ab535eb5a9900ebae1dda39a249822139d4ad742f203737eddcfeca2364db2` |
+| Bağımsız tekrar | `C:\projects\devrescue\artifacts\person1-v5-7a3461f-repeat` | `a5ab535eb5a9900ebae1dda39a249822139d4ad742f203737eddcfeca2364db2` |
+
+İki dizin de aynı makinededir. Yerel yol paylaşımı karşı makineye dosya
+aktarmıyor. Kopyalar ekip içi kontrollü aktarım içindir. `identity_map.csv`,
+`internal/` ve ayrıntılı teknik denetim kayıtları genel indirmeye kapalı
+tutulmalıdır. Paketler, ortam ve yerel doğrulama kayıtları Git dışında kalır.
+
+Her çalıştırmanın komut çıktısı ayrı bir `.sha256` dosyasına alındı.
+Diskteki manifest özetleri bunlarla eşleşti. `verify_delivery` iki paketi de
+kabul etti. Ek olarak dosya listesi, başlıklar, satır genişlikleri, kayıt
+sayıları, boyutlar ve SHA256 değerleri bağımsız okundu. On iki göreli yolun
+her birinde doğrudan bayt karşılaştırması da geçti. Kopya başına toplam
+**24.076.123 bayt**. CSV sayıları başlığı dışarıda bırakır.
+
+| Her iki kökteki göreli yol | CSV kaydı | Bayt | SHA256 |
+| --- | ---: | ---: | --- |
+| `comments.csv` | 2409 | 248894 | `d34ec12db5b09a68e24532903db7ecbe5c42b2099652968e17377ecb39439434` |
+| `developers.csv` | 173 | 8723 | `8b77341d13800534a9da273e4281ce9c9a4e5d67c18c9c03e9fcfb1bfa216f71` |
+| `identity_map.csv` | 10022 | 2813458 | `4346d5a32f8695c52bfdd0aae43c328ae23cc82c7d43dc486f9e73ae0a7fc665` |
+| `internal/archive_only_sha.csv` | 2 | 1128 | `d7a7dbf088bfa76a780ca13d68133e24eacfd2b9b1be141efe91aceb30c811ce` |
+| `internal/comment_audit.csv` | 5645 | 309611 | `5d8d225e6c8c62022c58a03c9ff21625655f8ca19e39c9522fbdd4e8f651d91f` |
+| `manifest.json` | — | 9551 | `a5ab535eb5a9900ebae1dda39a249822139d4ad742f203737eddcfeca2364db2` |
+| `quality_report.json` | — | 6215 | `a577d44f9460bb7f049983b0035836c9415ea8963402a19089fce291d33ff0ab` |
+| `source_comparison.csv` | 11 | 1582 | `88bc41e99006d4665e7b03e394e5e6309307d6511f3775dae2e4038d96437c0c` |
+| `technical/contributions.csv` | 3464 | 429289 | `c17b17aea542267e965a228ed0dbd6d8a1cf4a504ae680a37ea41068957dcce4` |
+| `technical/module_map.csv` | 12716 | 16390561 | `735631e19d9ddc84ba4c456e092af30d5ec5015bdb96bd57d08bd5e5503af2bc` |
+| `technical/quality_report.json` | — | 3855931 | `4b7913f5229ab18fb653eb34a6811d618da1ac3091de38d5b263455ceba57956` |
+| `technical/technical_artifacts.json` | — | 1180 | `ec8e9749853b028e855f4fb651160f8230e3e8160f911941b5d251013358ef19` |
+
+### Sürüm farkları
+
+- İlk iki temiz üretim `51d361a47636539c67d67522a89554ab8caa5eb1` üzerindeki
+  `artifacts/person1-v5` ve `artifacts/person1-v5-repeat` dizinlerinde
+  korundu. İkisinin manifesti de
+  `9676bf5287efb72dafb23f0b38ebe8c577fc1d3ca12a9c7f70ecc7cad1dcbbcf`.
+  Çalışma sırasında dal dışarıdan değişti. Yeni tabanda grafik kodu değiştiği
+  için son iki üretime commit kısa adı eklendi.
+- Önceki V5 çifti ile birleşmiş sürüm arasındaki tek dosya farkı
+  `manifest.json`. HEAD, grafik üreticisinin özeti ve teknik tüketici commit'i
+  değişti. On bir içerik dosyası düzeltilmiş iki V4 paketiyle de aynı.
+  Düzeltilmiş V4'e göre üretici özetlerinden `event_exports.py` ve
+  `graphs/builders.py` farklı.
+- İlk iki V4 kopyasına göre ayrıca `identity_map.csv` değişti. Satır
+  karşılaştırması yalnız `reason_code` alanında 1.494 bot ve 5 ghost kanıtı
+  gösterdi. Birim kimlik gözlemidir. Temizlikte dışlanan ghost yorum sayısı 4.
+
+## 9. Gerçek veri mutabakatı · 23 Aralık 2026
+
+[Kesim tanımları](../config/splits.json) ile [C yapılandırması](../config/default.json)
+UTC kullanır. Pencereler `[başlangıç, bitiş)` biçimindedir. Sağlayıcı her
+kesimde `load_events` ile açılan aynı arşivden `get_events_asof` üretir.
+Hedefler `get_target_comments` ile ayrıca okundu. Geçmiş ve hedef olay
+kimlikleri ayrık, olay zamanları kendi aralıklarında kaldı.
+
+| Kesim (UTC 00.00) | Geçmiş yorum | Gözlenen hedef | Tekil SHA-modül katkısı | Aday | Özellik değeri | Eksik kimlikli modül |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Train A · 2013-07-01 | 226 | 510 | 445 | 261 | 1566 | 10 |
+| Train B · 2014-01-01 | 736 | 753 | 1212 | 1072 | 6432 | 19 |
+| Validation · 2014-07-01 | 1489 | 398 | 2500 | 2262 | 13572 | 21 |
+| Test · 2015-01-01 | 1887 | 464 | 3143 | 1582 | 9492 | 27 |
+| C · 2015-08-06 | 2409 | — | 3464 | 1021 | 6126 | 29 |
+
+H ve F6 sütunlarında sırasıyla sosyal düğüm, yönlü sosyal kenar,
+teknik geliştirici, modül ve teknik kenar sayıları yer alır. R12 yalnız
+teknik üçlüyü taşır. Sosyal düğüm ve kenar sayıları her R12'de sıfırdır.
+F6 düğümlerine yalnız teknik etkinliği olan geliştiriciler de girer.
+
+| Kesim | H · tüm geçmiş | R12 · son 12 ay | F6 · son 6 ay | Birleşim / kesişim (H) |
+| --- | --- | --- | --- | --- |
+| Train A | 24 / 47 / 11 / 19 / 48 | 11 / 19 / 48 | 25 / 47 / 11 / 19 / 48 | 25 / 10 |
+| Train B | 59 / 147 / 28 / 27 / 124 | 28 / 27 / 124 | 49 / 118 / 21 / 23 / 93 | 61 / 26 |
+| Validation | 108 / 271 / 54 / 41 / 228 | 47 / 37 / 197 | 70 / 153 / 38 / 36 / 146 | 114 / 48 |
+| Test | 136 / 333 / 65 / 54 / 310 | 50 / 46 / 220 | 59 / 113 / 29 / 39 / 130 | 142 / 59 |
+| C | 167 / 404 / 72 / 56 / 340 | 27 / 40 / 144 | 48 / 88 / 14 / 15 / 53 | 173 / 66 |
+
+**Bağımsız hesap.** On beş görünümde olay satırlarından yönlü yorum
+ağırlıkları ve geliştirici-modül katkı sayıları tekrar sayıldı. Düğüm,
+modül ve kenar kümeleri ile her ağırlık eşleşti. F6 etkin geliştiricilerinin
+sırasız çiftlerinden H'deki iki yönün birleşimi çıkarıldı. Aday sırası ve
+içeriği aynıydı. Her çift için ortak komşu, Jaccard, ortak modül, katkı
+vektörlerinin kosinüsü ve iki normalize derecenin küçüğü ile büyüğü yeniden
+hesaplandı. Altı sütunun sırası, sonluluğu ve değerleri kontrol edildi
+(mutlak ve bağıl tolerans `1e-12`). Dört dönemde **5.177**, C dahil
+**6.198** aday satırı ve **37.188** değer doğrulandı. Bunlar kesim bazında
+toplanır. Aynı çift farklı kesimlerde tekrar görülebilir.
+
+**C satırları.** 3.015 commit, 1.469 PR ve 1.044 issue içeren arşivdeki
+5.645 PR yorumu denetim kimlikleriyle eşleşti. 105 kesim dışı, 1.494 bot,
+4 ghost, 1.633 öz yorum ve 2.409 kabul edilen yorum toplamı kapattı.
+Her temiz yorumun PR kimliği ve zamanı kaynaktan kontrol edildi.
+Geliştiricilerin ilk gözlem zamanları yorum uçları ve katkılardan yeniden
+hesaplandı. 184 kanonik hesap içinden 173 etkin geliştirici görüldü.
+3.013 tarihsel SHA ve 7.009 sosyal kanıtın yanında iki arşiv SHA'sı ayrı
+tutuldu. Retrospektif SHA satırlarında `available_at` boştu. Ayrı
+`strict_historical` kontrolünde 2.409 yorum, 0 SHA eşlemesi ve 0 teknik
+katkı görüldü. İki politikanın kanıtları birleştirilmedi.
+
+12.716 dosya satırının 9.798'i eşlendi, 1.112'si dışlandı, 1.806'sı
+çözülemedi. Eşlenen satırların SHA, geliştirici ve modül izdüşümü katkı
+tablosuyla aynıydı. **3.464** tekil SHA-modül katkısı, **72** geliştirici,
+**56** modül ve **340** geliştirici-modül kenarı
+[teknik kabulle](technical-real-acceptance.md) uyumlu. İki teknik CSV ile
+geliştirici, yorum, kimlik ve iki iç denetim CSV'sinin her hücresi güncel
+sağlayıcı ve denetim yardımcılarının çıktısıyla karşılaştırıldı.
+
+**Kabul sınırı.** Beş kesimde `partial`, `coverage_complete=false`,
+`observed_until=null`, `INCOMPLETE_HORIZON` ve
+`rxjava_pr_comment_coverage_unverified` korundu. Eksik teknik kapsam
+katkı yokluğunu kanıtlamaz. Proxy etkinleştirilmedi. Gerçek negatif etiket,
+eğitim veya RF değerlendirmesi üretilmedi. [KAB06 incelemesi](person1-kab06-review.md)
+ve [gereksinim denetimi](person1-prd-checklist.md) açık işleri ayırır.
+Zeynep'in bu paketler için onayı bekleniyor. **G3 ve G4 açık.**
