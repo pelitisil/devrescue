@@ -166,6 +166,15 @@ def test_incompatible_schema_and_failed_source_are_not_successful_graphs():
             build_snapshot(bad, None, END, "historical")
 
 
+@pytest.mark.parametrize("version", [3.0, "3", True, False, None, 2, 4])
+@pytest.mark.parametrize("purpose", ["historical", "technical_active", "ml"])
+def test_schema_requires_integer_three_for_every_view(version, purpose):
+    events = bundle([comment(1)], [contribution()])
+    bad = replace(events, metadata=replace(events.metadata, schema_version=version))
+    with pytest.raises(ValueError, match="schema_version"):
+        build_snapshot(bad, None if purpose == "historical" else START, END, purpose)
+
+
 @pytest.mark.parametrize("case", ["start", "end", "comment", "contribution"])
 def test_non_utc_dates_rejected(case):
     start, end = START, END

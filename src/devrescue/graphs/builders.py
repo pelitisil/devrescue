@@ -17,7 +17,10 @@ def build_snapshot(
     The caller selects window boundaries. A later as-of bundle cannot be reused
     for an earlier end, because its identity/rename resolution may use the future.
     """
-    if asof_events.metadata.schema_version != SCHEMA_VERSION:
+    if (
+        type(asof_events.metadata.schema_version) is not int
+        or asof_events.metadata.schema_version != SCHEMA_VERSION
+    ):
         raise ValueError("AsOfEventBundle schema_version is incompatible.")
     if asof_events.metadata.status not in {"ok", "partial"}:
         raise ValueError("AsOfEventBundle must have ok or partial status.")
