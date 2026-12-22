@@ -147,7 +147,7 @@ def normalize_commit_files(raw):
     )
 
 
-def consume_technical_inputs(events, identities, provenance, rules):
+def consume_technical_inputs(events, identities, provenance, rules, *, cutoff=REFERENCE_CUTOFF):
     if provenance["identity_provenance"].get("observed_until") is not None:
         raise ValueError("observed_until must be null for this package version.")
     excluded = set(provenance["excluded_account_keys"])
@@ -155,7 +155,7 @@ def consume_technical_inputs(events, identities, provenance, rules):
     result = resolve_technical_events(
         tuple(events),
         tuple(row for row in identities if row["raw_author_key"] not in excluded),
-        REFERENCE_CUTOFF,
+        cutoff,
         rules,
     )
     return replace(
@@ -429,7 +429,7 @@ def _verify_package(folder, *, expected_manifest_sha256, reference_dir, root):
     return (events, identities, provenance), result
 
 
-def _measure(raw, result):
+def summarize_technical_coverage(result):
     suitable = [r for r in result.module_map if r.get("module_id") is not None]
     commits = {r["commit_sha"] for r in suitable}
     matched = {r["commit_sha"] for r in result.contributions}
@@ -437,6 +437,25 @@ def _measure(raw, result):
     for row in suitable:
         if row["reason_code"] in {"identity_unresolved", "identity_conflict"}:
             missing[row["module_id"]].add(row["commit_sha"])
+    return {
+        "scope_commits": len(commits),
+        "matched_scope_commits": len(matched),
+        "unmatched_scope_commits": len(
+            {r["commit_sha"] for r in suitable if r["reason_code"] == "identity_unresolved"}
+        ),
+        "conflict_commits": len(
+            {
+                r["commit_sha"]
+                for r in result.module_map
+                if r["reason_code"] in {"identity_conflict", "conflicting_commit_metadata"}
+            }
+        ),
+        "scope_commits_without_contributions": len(commits - matched),
+        "module_missing_identity": {module: len(shas) for module, shas in sorted(missing.items())},
+    }
+
+
+def _measure(raw, result):
     social = prepare_social_from_raw(raw, REFERENCE_CUTOFF).social
     asof = AsOfEventBundle(
         metadata=result.metadata,
@@ -471,31 +490,16 @@ def _measure(raw, result):
         )
     return {
         "raw_commits": raw.observed_counts["commits"],
-        "scope_commits": len(commits),
-        "matched_scope_commits": len(matched),
-        "unmatched_scope_commits": len(
-            {r["commit_sha"] for r in suitable if r["reason_code"] == "identity_unresolved"}
-        ),
-        "conflict_commits": len(
-            {
-                r["commit_sha"]
-                for r in result.module_map
-                if r["reason_code"] in {"identity_conflict", "conflicting_commit_metadata"}
-            }
-        ),
-        "scope_commits_without_contributions": len(commits - matched),
+        **summarize_technical_coverage(result),
         "module_map_status": result.quality["status_counts"],
         "module_map_reasons": result.quality["reason_counts"],
         "excluded_at_or_after_cutoff": result.quality["excluded_at_or_after_cutoff_count"],
-        "module_missing_identity": {module: len(shas) for module, shas in sorted(missing.items())},
         "contributions": len(result.contributions),
         "graphs": graphs,
     }
 
 
-def _prepare_inputs(root: Path, reference_dir: Path):
-    source, source_hash = verify_source_manifest(root)
-    raw = read_raw_input(source)
+def load_pinned_sha_reference(source: Path, reference_dir: Path):
     reference = load_sha_reference(
         reference_dir / "sha_identity_reference_v1.json",
         reference_dir / "manifest.json",
@@ -504,17 +508,32 @@ def _prepare_inputs(root: Path, reference_dir: Path):
         expected_manifest_sha256=REFERENCE_HASH,
     )
     verify_sha_reference_csv(reference_dir / "sha_identity_reference_v1.csv", reference)
+    return reference
+
+
+def excluded_account_logins(dictionary, bots):
+    """Use configured exact exclusions against known account aliases."""
+    excluded_logins = {login.lower() for login in bots["excluded_logins"]}
+    exclusions = {}
+    for account in dictionary.accounts.values():
+        aliases = set(account.social_logins)
+        if account.sha_login:
+            aliases.add(account.sha_login.lower())
+        matched = excluded_logins & aliases
+        if matched:
+            exclusions[account.github_user_id] = min(matched)
+    return exclusions
+
+
+def _prepare_inputs(root: Path, reference_dir: Path):
+    source, source_hash = verify_source_manifest(root)
+    raw = read_raw_input(source)
+    reference = load_pinned_sha_reference(source, reference_dir)
     dictionary = build_canonical_identity_dictionary(raw, reference)
     identities, conflicts = build_technical_identities(reference, dictionary)
     events = normalize_commit_files(raw)
     bots = json.loads((root / "config/bots.json").read_bytes())
-    excluded_logins = {login.lower() for login in bots["excluded_logins"]}
-    excluded_ids = {
-        account.github_user_id
-        for account in dictionary.accounts.values()
-        if excluded_logins.intersection(account.social_logins)
-        or (account.sha_login and account.sha_login.lower() in excluded_logins)
-    }
+    excluded_ids = excluded_account_logins(dictionary, bots)
     provenance = {
         "source_manifest_hash": source_hash,
         "source_manifest_path": "docs/source_manifest.json",

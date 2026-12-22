@@ -10,7 +10,6 @@ import pytest
 
 from devrescue.data.asof import prepare_social_from_raw
 from devrescue.data.raw_io import RawInputError, SourceAccountId, load_events, read_raw_input
-from devrescue.errors import ModuleNotReady
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -359,6 +358,7 @@ def test_account_observations_preserve_aliases_conflicts_and_cutoff(tmp_path, so
     assert before.social.clean_comment_count == 1
 
 
-def test_clean_bundle_entry_point_remains_pending():
-    with pytest.raises(ModuleNotReady):
+def test_clean_bundle_entry_point_requires_project_config():
+    with pytest.raises(RawInputError, match="ProjectConfig") as caught:
         load_events(None)
+    assert caught.value.error_code == "INVALID_INPUT"

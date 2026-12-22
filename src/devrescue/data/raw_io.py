@@ -12,7 +12,6 @@ from typing import Literal
 
 from contracts.types import CleanEventBundle, ErrorCode
 from devrescue.config import ProjectConfig
-from devrescue.errors import ModuleNotReady
 
 
 @dataclass(frozen=True)
@@ -446,5 +445,7 @@ def read_raw_input(path: Path) -> RawInput:
 
 
 def load_events(config: ProjectConfig) -> CleanEventBundle:
-    """Shared data entry point, pending the remaining bundle components."""
-    raise ModuleNotReady("load_events", "Kişi 1 — Beyza Ayan")
+    """Load the verified archive and explicitly selected identity policy."""
+    from devrescue.data.event_provider import load_verified_events
+
+    return load_verified_events(config)
