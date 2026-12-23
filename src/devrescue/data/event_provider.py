@@ -59,7 +59,9 @@ class MissingShaReference(RawInputError, ModuleNotReady):
     def __init__(self, detail: str):
         self.component = "load_events: sha_reference_dir"
         self.owner = "Kişi 1"
-        super().__init__("MISSING_DATA", detail)
+        self.error_code = "MISSING_DATA"
+        # The two parent constructors expect incompatible arguments.
+        Exception.__init__(self, detail)
 
 
 def _digest(value: object) -> str:
