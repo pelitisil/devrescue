@@ -4,7 +4,8 @@
   Önleyici İş Birliği Önerileri (0–3), RF Değerlendirme ve CSV/JSON İndirme.
 - Gerçek veri veya bağımlı modüller eksikliğinde ASLA sessizce sentetik veriye geçmez;
   sentetik önizleme yalnızca kullanıcı açıkça seçtiğinde ve etiketli olarak çalışır.
-- Kişi veya kesim tarihi C değiştiğinde cache anahtarı yenilenir; eski sonuç kalmaz.
+- Kişi, seçim modu, C kesimi, config/kaynak/model/SHA içeriği değiştiğinde cache anahtarı
+  yenilenir; eski sonuç yeni başlık altında kalmaz.
 """
 
 from __future__ import annotations
@@ -19,13 +20,16 @@ import streamlit as st
 from contracts.types import SCHEMA_VERSION, AnalysisBundle, VisualBundle
 from devrescue.config import ConfigError, ProjectConfig, load_config
 from devrescue.errors import ModuleNotReady
-from devrescue.orchestration import assemble_analysis
+from devrescue.orchestration import SelectionMode, assemble_analysis
 from devrescue.ui.fixture_data import build_fixture_bundle
 from devrescue.ui.state import (
     build_cache_key,
+    compute_config_digest,
+    compute_path_digest,
     export_bundle_json,
     export_recommendations_csv,
     export_risk_csv,
+    extract_identity_provenance,
     sanitize_text,
 )
 
@@ -56,15 +60,19 @@ def main() -> None:
         )
         selection_mode_label = st.radio(
             "Kritik geliştirici seçimi",
-            options=("Varsayılan (En Yüksek PageRank)", "En Yüksek Arasındalık (Betweenness)", "Elle Seçim"),
+            options=(
+                "Varsayılan (En Yüksek PageRank)",
+                "En Yüksek Arasındalık (Betweenness)",
+                "Elle Seçim",
+            ),
             index=0,
         )
-        mode_map = {
+        mode_map: dict[str, SelectionMode] = {
             "Varsayılan (En Yüksek PageRank)": "pagerank",
             "En Yüksek Arasındalık (Betweenness)": "betweenness",
             "Elle Seçim": "manual",
         }
-        selection_mode = mode_map[selection_mode_label]
+        selection_mode: SelectionMode = mode_map[selection_mode_label]
 
     if use_fixture:
         st.warning(
@@ -85,7 +93,29 @@ def main() -> None:
         return
 
     try:
-        bundle = _run_real_analysis(config)
+        manual_dev: str | None = None
+        if selection_mode == "manual":
+            # Önce mevcut önbellekteki veya varsayılan çalıştırmadan seçilebilir geliştiricileri al
+            base_bundle = _run_real_analysis(config, selection_mode="pagerank", developer_id=None)
+            selectable = _extract_selectable_developers(base_bundle)
+            if selectable:
+                with st.sidebar:
+                    manual_dev = st.selectbox(
+                        "Geliştirici seçin (Sosyal ∪ Aktif Teknik)",
+                        options=selectable,
+                        index=0,
+                    )
+            else:
+                st.info("Elle seçim için uygun geliştirici listesi bulunamadı.")
+                manual_dev = None
+
+        bundle = _run_real_analysis(
+            config,
+            selection_mode=selection_mode if manual_dev is not None else (
+                "pagerank" if selection_mode == "manual" else selection_mode
+            ),
+            developer_id=manual_dev,
+        )
     except ModuleNotReady as exc:
         st.warning(
             f"Bağımlı modül henüz uygulanmadı: {exc}. Sentetik veriye sessizce geçilmedi; "
@@ -106,30 +136,63 @@ def main() -> None:
     )
 
 
-def _run_real_analysis(config: ProjectConfig) -> AnalysisBundle:
-    """Gerçek veri akışını deterministik cache anahtarıyla çalıştır."""
+def _extract_selectable_developers(bundle: AnalysisBundle) -> tuple[str, ...]:
+    """Gerçek akışta H sosyal ve R12 aktif teknik geliştiricilerin birleşimini döndür."""
+    listed = bundle.quality.get("selectable_developers")
+    if isinstance(listed, (list, tuple)) and listed:
+        return tuple(sorted(str(dev) for dev in listed))
+    from_metrics = {
+        str(row["developer_id"])
+        for row in bundle.historical_metrics.developer_metrics
+        if "developer_id" in row
+    }
+    if bundle.removal is not None:
+        from_metrics.add(bundle.removal.developer_id)
+    return tuple(sorted(from_metrics))
+
+
+def _resolve_sha_ref_path(config: ProjectConfig) -> Path | None:
+    raw_val = config.values.get("sha_reference_dir")
+    if not isinstance(raw_val, str) or not raw_val.strip():
+        return None
+    candidate = Path(raw_val)
+    return candidate.resolve() if candidate.is_absolute() else (config.root / candidate).resolve()
+
+
+def _run_real_analysis(
+    config: ProjectConfig,
+    *,
+    selection_mode: SelectionMode = "pagerank",
+    developer_id: str | None = None,
+) -> AnalysisBundle:
+    """Gerçek veri akışını içerik-özetli deterministik cache anahtarıyla çalıştır (UI-02)."""
     cache_key = build_cache_key(
-        source_manifest_hash=str(config.resolve("raw_data_path")),
-        config_hash=str(config.path),
+        source_manifest_hash=compute_path_digest(config.resolve("raw_data_path")),
+        config_hash=compute_config_digest(config.values),
         analysis_cutoff=config.cutoff,
-        developer_id=None,
-        model_id=str(config.resolve("model_path")),
+        developer_id=developer_id,
+        model_id=compute_path_digest(config.resolve("model_path")),
         mode="real",
+        selection_mode=selection_mode,
+        sha_reference_hash=compute_path_digest(_resolve_sha_ref_path(config)),
     )
     cached_key = st.session_state.get("devrescue_cache_key")
     cached_bundle = st.session_state.get("devrescue_bundle")
     if cached_key == cache_key and isinstance(cached_bundle, AnalysisBundle):
         return cached_bundle
 
-    bundle = assemble_analysis(config)
+    bundle = assemble_analysis(
+        config,
+        developer_id=developer_id,
+        selection_mode=selection_mode,
+    )
     st.session_state["devrescue_cache_key"] = cache_key
     st.session_state["devrescue_bundle"] = bundle
     return bundle
 
 
-def _render_fixture_flow(config: ProjectConfig, *, selection_mode: str) -> None:
-    """Açıkça etiketli sentetik fixture akışını kişi değişimine duyarlı cache ile sun."""
-    # Önce seçilebilir geliştiricileri almak için varsayılan fixture
+def _render_fixture_flow(config: ProjectConfig, *, selection_mode: SelectionMode) -> None:
+    """Açıkça etiketli sentetik fixture akışını kişi/kesim değişimine duyarlı cache ile sun."""
     base_bundle, selectable, _ = build_fixture_bundle(analysis_cutoff=config.cutoff)
 
     manual_dev: str | None = None
@@ -143,11 +206,12 @@ def _render_fixture_flow(config: ProjectConfig, *, selection_mode: str) -> None:
 
     cache_key = build_cache_key(
         source_manifest_hash=base_bundle.metadata.source_manifest_hash,
-        config_hash=base_bundle.metadata.config_hash,
+        config_hash=compute_config_digest(config.values),
         analysis_cutoff=config.cutoff,
-        developer_id=manual_dev if selection_mode == "manual" else selection_mode,
+        developer_id=manual_dev,
         model_id=None,
         mode="synthetic_fixture",
+        selection_mode=selection_mode,
     )
 
     if st.session_state.get("devrescue_fixture_key") != cache_key:
@@ -216,13 +280,30 @@ def _render_analysis_views(
 
 
 def _render_data_quality_tab(bundle: AnalysisBundle, *, is_synthetic: bool) -> None:
+    """UI-03: Sözleşme konumundan (quality['identity_provenance']) politika, sürüm, hash ve kapsamı oku."""
     st.subheader("Veri Kaynağı, Kesim ve Kalite Durumu")
     q = bundle.quality
+    prov = extract_identity_provenance(q)
+
+    identity_policy = prov.get("identity_policy") or "belirtilmedi"
+    sha_version = prov.get("sha_reference_version") or "-"
+    manifest_hash = prov.get("sha_reference_manifest_hash") or "-"
+    observed_until = prov.get("observed_until")
+    assumed_until = prov.get("assumed_observed_until")
+    coverage_status = prov.get("coverage_status")
+
+    if observed_until is None:
+        observed_label = "Bilinmeyen gözlem kapsamı (INCOMPLETE_HORIZON)"
+        if assumed_until:
+            observed_label += f" • Proxy: {assumed_until} ({coverage_status or 'assumed'})"
+    else:
+        observed_label = str(observed_until)
+
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Durum", bundle.metadata.status)
     c2.metric("Kesim (C - UTC)", bundle.metadata.analysis_cutoff.date().isoformat())
     c3.metric("Veri Modu", "Sentetik Fixture" if is_synthetic else "Gerçek SNet Arşivi")
-    c4.metric("Kimlik Politikası", sanitize_text(q.get("identity_policy", "belirtilmedi"), max_length=40))
+    c4.metric("Kimlik Politikası", sanitize_text(identity_policy, max_length=40))
 
     windows = q.get("windows", {})
     if isinstance(windows, Mapping) and windows:
@@ -241,12 +322,19 @@ def _render_data_quality_tab(bundle: AnalysisBundle, *, is_synthetic: bool) -> N
             st.dataframe(pd.DataFrame(w_rows), use_container_width=True, hide_index=True)
 
     st.markdown(
-        "**Provenans:** "
+        "**Provenans (`quality.identity_provenance`):** "
         f"`run_id={bundle.metadata.run_id}` • "
         f"`schema_version={bundle.metadata.schema_version}` • "
-        f"`sha_reference_version={q.get('sha_reference_version', '-')}` • "
-        f"`observed_until={q.get('observed_until', '-')}`"
+        f"`identity_policy={identity_policy}` • "
+        f"`sha_reference_version={sha_version}` • "
+        f"`sha_reference_manifest_hash={sanitize_text(manifest_hash, max_length=72)}` • "
+        f"`observed_until={observed_label}`"
     )
+    if observed_until is None or "INCOMPLETE_HORIZON" in bundle.metadata.warnings:
+        st.warning(
+            "Gözlem kapsamı uyarısı (INCOMPLETE_HORIZON): Doğrulanmış `observed_until` alanı "
+            "`null` olduğundan gözlenmeyen etkileşimler kesin negatif ilişki olarak yorumlanamaz."
+        )
     if bundle.metadata.warnings:
         st.info("Uyarılar: " + ", ".join(bundle.metadata.warnings))
 
@@ -268,7 +356,10 @@ def _render_networks_metrics_tab(
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Düğüm (H)", summary.get("node_count", 0))
     c2.metric("Yönlü Kenar (H)", summary.get("edge_count", 0))
-    c3.metric("Zayıf Bileşen / LCC", f"{summary.get('weak_component_count', 0)} / {summary.get('largest_component_size', 0)}")
+    c3.metric(
+        "Zayıf Bileşen / LCC",
+        f"{summary.get('weak_component_count', 0)} / {summary.get('largest_component_size', 0)}",
+    )
     c4.metric("Louvain Topluluk", summary.get("community_count", 0))
 
     if bundle.historical_metrics.developer_metrics:
@@ -289,7 +380,9 @@ def _render_networks_metrics_tab(
             if path.is_file():
                 st.image(str(path), caption=sanitize_text(caption))
     else:
-        st.info("Hazır ağ görselleri (Kişi 4 VisualBundle) henüz bağlanmadı; sayısal tablolar gösterilmektedir.")
+        st.info(
+            "Hazır ağ görselleri (Kişi 4 VisualBundle) henüz bağlanmadı; sayısal tablolar gösterilmektedir."
+        )
 
     if active_tech_summary and active_tech_summary.get("technical_edges"):
         st.subheader("Aktif Teknik Katkılar — R12(C) (Son 12 Ay)")
@@ -337,14 +430,20 @@ def _render_recommendations_tab(bundle: AnalysisBundle) -> None:
         )
 
     if not bundle.recommendations:
-        st.info("Bu geliştirici ve kesim için üretilebilecek uygun önleyici iş birliği önerisi bulunamadı (0 öneri).")
+        st.info(
+            "Bu geliştirici ve kesim için üretilebilecek uygun önleyici iş birliği önerisi bulunamadı (0 öneri)."
+        )
         return
 
     rows = []
     for rec in bundle.recommendations:
         pot = rec.potential_after
         still_fragile = bool(pot.get("still_fragile", False))
-        fragile_label = "0→1 (Hâlâ Kırılgan)" if still_fragile else f"{pot.get('a_after', '?')}→{pot.get('a_potential', '?')} (Eşik Dışı)"
+        fragile_label = (
+            "0→1 (Hâlâ Kırılgan)"
+            if still_fragile
+            else f"{pot.get('a_after', '?')}→{pot.get('a_potential', '?')} (Eşik Dışı)"
+        )
         rows.append(
             {
                 "Sıra": rec.rank,
@@ -392,7 +491,7 @@ def _render_downloads_tab(bundle: AnalysisBundle) -> None:
     st.subheader("Sonuçları Dışa Aktar (CSV & JSON)")
     st.caption(
         "Tüm indirmeler run_id, C kesimi, alt pencere tarihleri ve gerçek/varsayımsal ayrımını "
-        "korur; NaN/Infinity ve ham ad/e-posta içermez."
+        "korur; NaN/Infinity, iç denetim/karantina satırları ve ham ad/e-posta içermez."
     )
     col1, col2, col3 = st.columns(3)
     col1.download_button(

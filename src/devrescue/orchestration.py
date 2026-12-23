@@ -190,9 +190,12 @@ def assemble_from_context(
         "status": "MODEL_UNAVAILABLE",
     }
 
+    quality_out = dict(context.quality)
+    quality_out["selectable_developers"] = list(list_selectable_developers(context))
+
     return AnalysisBundle(
         metadata=bundle_metadata,
-        quality=dict(context.quality),
+        quality=quality_out,
         historical_metrics=historical_metrics,
         removal=removal,
         recommendations=recommendations,
