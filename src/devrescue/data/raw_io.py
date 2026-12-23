@@ -107,6 +107,7 @@ class RawInput:
     commit_authors: tuple[CommitAuthor, ...] = ()
     commenters: tuple[CommenterObservation, ...] = ()
     pr_commit_list_statuses: tuple[tuple[str, str], ...] = ()
+    technical_input_supported: bool = True
 
     @property
     def status(self) -> str:
@@ -391,6 +392,7 @@ def read_raw_input(path: Path) -> RawInput:
             replace(link, pr_commit_list_status=list_status) for link in local_links
         )
 
+    has_empty_list = False
     for commit_index, value in enumerate(data["commits"]):
         commit_path = f"$.commits[{commit_index}]"
         try:
@@ -411,6 +413,9 @@ def read_raw_input(path: Path) -> RawInput:
             quarantine.append(RejectedRecord(commit_path, str(exc)))
             continue
 
+        # _children also returns [] for missing or malformed collections.
+        if commit.get("changes") == []:
+            has_empty_list = True
         for index, value in enumerate(changes):
             source_path = f"{commit_path}.changes[{index}]"
             try:
@@ -441,6 +446,7 @@ def read_raw_input(path: Path) -> RawInput:
         commit_authors=tuple(commit_authors),
         commenters=tuple(commenters),
         pr_commit_list_statuses=tuple(pr_commit_list_statuses),
+        technical_input_supported=not data["commits"] or has_empty_list or bool(commit_file_inputs),
     )
 
 

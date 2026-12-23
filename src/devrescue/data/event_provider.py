@@ -50,6 +50,7 @@ if TYPE_CHECKING:
 
 STRICT_POLICY = "strict_historical"
 _COVERAGE_WARNING = "rxjava_pr_comment_coverage_unverified"
+_CHANGES_WARNING = "technical_changes_unavailable"
 
 
 class MissingShaReference(RawInputError, ModuleNotReady):
@@ -163,6 +164,9 @@ def load_verified_events(config: ProjectConfig) -> CleanEventBundle:
         }
     )
     run_id = _digest([manifest_hash, config_hash, provenance])
+    warnings = (_COVERAGE_WARNING,)
+    if not raw.technical_input_supported:
+        warnings += (_CHANGES_WARNING,)
     return CleanEventBundle(
         metadata=Metadata(
             run_id=f"archive:{run_id}",
@@ -170,8 +174,8 @@ def load_verified_events(config: ProjectConfig) -> CleanEventBundle:
             config_hash=config_hash,
             analysis_cutoff=cutoff,
             purpose="archive",
-            status="partial",
-            warnings=(_COVERAGE_WARNING,),
+            status="partial" if raw.technical_input_supported else "unsupported",
+            warnings=warnings,
         ),
         raw_comments=tuple(asdict(row) for row in raw.comments),
         raw_commit_files=events,
@@ -201,7 +205,15 @@ def _cutoff(clean: CleanEventBundle, instant: datetime) -> datetime:
         raise RawInputError("SCHEMA_MISMATCH", "Expected a schema-3 CleanEventBundle.")
     if not isinstance(instant, datetime) or instant.utcoffset() != timedelta(0):
         raise RawInputError("INVALID_INPUT", "Cutoff must be a timezone-aware UTC datetime.")
-    if "_social_inputs" not in clean.quality or clean.metadata.status not in ("ok", "partial"):
+    # A source without usable changes can still supply verified social history.
+    social_only = (
+        clean.metadata.status == "unsupported"
+        and _CHANGES_WARNING in clean.metadata.warnings
+        and not clean.raw_commit_files
+    )
+    if "_social_inputs" not in clean.quality or (
+        clean.metadata.status not in ("ok", "partial") and not social_only
+    ):
         raise RawInputError("SCHEMA_MISMATCH", "Bundle lacks verified social source inputs.")
     return instant.astimezone(UTC)
 
@@ -412,12 +424,15 @@ def build_events_at(clean: CleanEventBundle, cutoff: datetime) -> AsOfEventBundl
         for uid in sorted(social_ids | technical_ids)
     )
     warnings = set(clean.metadata.warnings) | set(technical.metadata.warnings) | {_COVERAGE_WARNING}
+    technical_quality = technical.quality | summarize_technical_coverage(technical)
+    if clean.metadata.status == "unsupported":
+        technical_quality.update(coverage_complete=False, deletion_validation_complete=False)
     return AsOfEventBundle(
         metadata=replace(
             clean.metadata,
             analysis_cutoff=cutoff,
             purpose="historical",
-            status="partial",
+            status="unsupported" if clean.metadata.status == "unsupported" else "partial",
             run_id=f"asof:{_digest([clean.metadata.run_id, cutoff.isoformat()])}",
             warnings=tuple(sorted(warnings)),
         ),
@@ -432,7 +447,7 @@ def build_events_at(clean: CleanEventBundle, cutoff: datetime) -> AsOfEventBundl
             "social_quarantine": tuple(
                 asdict(row) for row in social.quarantine if row.reason != "raw_quarantine"
             ),
-            "technical": technical.quality | summarize_technical_coverage(technical),
+            "technical": technical_quality,
             "identity_provenance": provenance,
             "label_horizon_status": "INCOMPLETE_HORIZON",
         },
