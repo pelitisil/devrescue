@@ -18,10 +18,9 @@ from contracts.types import (
     Row,
 )
 from devrescue.analysis.metrics import compute_metrics
+from devrescue.context import subtract_calendar_months
 
 FIXTURE_CUTOFF = datetime(2015, 8, 6, 0, 0, 0, tzinfo=UTC)
-FIXTURE_R12_START = datetime(2014, 8, 6, 0, 0, 0, tzinfo=UTC)
-FIXTURE_F6_START = datetime(2015, 2, 6, 0, 0, 0, tzinfo=UTC)
 
 
 def build_fixture_bundle(
@@ -32,6 +31,8 @@ def build_fixture_bundle(
     include_model: bool = False,
 ) -> tuple[AnalysisBundle, tuple[str, ...], Row]:
     """Açıkça sentetik etiketli bir AnalysisBundle ve seçilebilir geliştirici listesi üret."""
+    r12_start = subtract_calendar_months(analysis_cutoff, 12)
+    f6_start = subtract_calendar_months(analysis_cutoff, 6)
     hist_meta = Metadata(
         run_id="synthetic-fixture-run",
         source_manifest_hash="fixture-manifest-sha256",
@@ -142,7 +143,7 @@ def build_fixture_bundle(
         status="ok",
         warnings=("SYNTHETIC_FIXTURE_PREVIEW",),
         schema_version=SCHEMA_VERSION,
-        window_start=FIXTURE_R12_START,
+        window_start=r12_start,
         window_end=analysis_cutoff,
     )
     removal = RemovalResult(
@@ -208,24 +209,28 @@ def build_fixture_bundle(
         status="partial" if not include_model else "ok",
         warnings=tuple(warnings),
         schema_version=SCHEMA_VERSION,
-        window_start=FIXTURE_F6_START,
+        window_start=f6_start,
         window_end=analysis_cutoff,
     )
 
     quality: Row = {
         "is_synthetic_fixture": True,
         "data_source": "Sentetik Önizleme (Gerçek SNet RxJava verisi değildir)",
-        "identity_policy": "synthetic_fixture",
-        "sha_reference_version": "fixture",
-        "observed_until": analysis_cutoff.isoformat(),
+        "identity_provenance": {
+            "identity_policy": "synthetic_fixture",
+            "sha_reference_version": "fixture",
+            "sha_reference_manifest_hash": "fixture-manifest-sha256",
+            "observed_until": None,
+            "coverage_status": "synthetic",
+        },
         "windows": {
             "historical": {"start": None, "end": analysis_cutoff.isoformat()},
             "technical_active": {
-                "start": FIXTURE_R12_START.isoformat(),
+                "start": r12_start.isoformat(),
                 "end": analysis_cutoff.isoformat(),
             },
             "ml": {
-                "start": FIXTURE_F6_START.isoformat(),
+                "start": f6_start.isoformat(),
                 "end": analysis_cutoff.isoformat(),
             },
         },

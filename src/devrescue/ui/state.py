@@ -27,8 +27,79 @@ _FORBIDDEN_KEYS = frozenset(
         "raw_commenter_key",
         "raw_name",
         "author_name",
+        "github_user_id",
+        "source_location",
+        "source_path",
+        "social_quarantine",
+        "unresolved_records",
+        "quarantine",
+        "identity_map",
+        "comment_audit",
+        "archive_only_sha",
+        "commit_shas",
     }
 )
+
+# UI-04: Genel JSON indirmesinde quality sözlüğünden yalnızca izin verilen özet alanlar seçilir.
+_PUBLIC_QUALITY_ALLOWLIST = frozenset(
+    {
+        "is_synthetic_fixture",
+        "data_source",
+        "identity_provenance",
+        "windows",
+        "reference_report_counts",
+        "current_run_counts",
+        "coverage_complete",
+        "deletion_validation_complete",
+        "status_counts",
+        "reason_counts",
+        "contribution_count",
+        "unique_commit_count",
+        "technical_edge_count",
+        "unmatched_commit_count",
+        "coverage_warnings",
+    }
+)
+
+_PUBLIC_PROVENANCE_ALLOWLIST = frozenset(
+    {
+        "identity_policy",
+        "sha_reference_version",
+        "sha_reference_manifest_hash",
+        "observed_until",
+        "assumed_observed_until",
+        "coverage_status",
+        "coverage_basis",
+        "sha_observed_on",
+    }
+)
+
+
+def compute_config_digest(values: Mapping[str, Any]) -> str:
+    """Yapılandırma sözlüğünün içeriğinden deterministik SHA-256 özeti üret (UI-02)."""
+    encoded = json.dumps(values, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def compute_path_digest(path: Path | None) -> str:
+    """Dosya veya dizin içeriğinden deterministik özet üret; yoksa 'missing' döner (UI-02)."""
+    if path is None or not path.exists():
+        return "missing"
+    hasher = hashlib.sha256()
+    if path.is_file():
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(65536), b""):
+                hasher.update(chunk)
+        return hasher.hexdigest()
+    if path.is_dir():
+        for child in sorted(p for p in path.rglob("*") if p.is_file()):
+            rel = child.relative_to(path).as_posix().encode("utf-8")
+            hasher.update(rel)
+            with child.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(65536), b""):
+                    hasher.update(chunk)
+        return hasher.hexdigest()
+    return "unsupported"
 
 
 def build_cache_key(
@@ -41,20 +112,52 @@ def build_cache_key(
     feature_schema_version: int = SCHEMA_VERSION,
     schema_version: int = SCHEMA_VERSION,
     mode: str = "real",
+    selection_mode: str = "pagerank",
+    sha_reference_hash: str = "",
 ) -> str:
-    """Kişi, C, kaynak/config, model veya şema değiştiğinde deterministik olarak değişen anahtar."""
+    """Kişi, C, kaynak/config/referans/model içeriği veya şema değiştiğinde değişen anahtar."""
     payload = {
         "mode": mode,
+        "selection_mode": selection_mode,
         "schema_version": schema_version,
         "feature_schema_version": feature_schema_version,
         "source_manifest_hash": source_manifest_hash,
         "config_hash": config_hash,
+        "sha_reference_hash": sha_reference_hash,
         "analysis_cutoff": analysis_cutoff.isoformat(),
         "developer_id": developer_id,
         "model_id": model_id,
     }
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def extract_identity_provenance(quality: Mapping[str, Any]) -> dict[str, Any]:
+    """Sözleşme konumundan (quality['identity_provenance']) provenans bilgilerini oku (UI-03)."""
+    nested = quality.get("identity_provenance")
+    source: Mapping[str, Any] = nested if isinstance(nested, Mapping) else quality
+    result: dict[str, Any] = {}
+    for key in _PUBLIC_PROVENANCE_ALLOWLIST:
+        if key in source:
+            result[key] = sanitize_for_export(source[key])
+    return result
+
+
+def build_public_quality_summary(quality: Mapping[str, Any]) -> dict[str, Any]:
+    """UI-04: Genel JSON indirmesi için yalnızca izin verilen özet ve provenans alanlarını seç."""
+    summary: dict[str, Any] = {}
+    for key in sorted(_PUBLIC_QUALITY_ALLOWLIST):
+        if key not in quality:
+            continue
+        if key == "identity_provenance":
+            summary[key] = extract_identity_provenance(quality)
+        else:
+            summary[key] = sanitize_for_export(quality[key])
+    if "identity_provenance" not in summary:
+        prov = extract_identity_provenance(quality)
+        if prov:
+            summary["identity_provenance"] = prov
+    return summary
 
 
 def sanitize_text(value: object, *, max_length: int = 240) -> str:
@@ -67,7 +170,7 @@ def sanitize_text(value: object, *, max_length: int = 240) -> str:
 
 
 def sanitize_for_export(value: Any) -> Any:
-    """NaN/Infinity ve yasaklı ham ad/e-posta alanlarını tüm iç içe yapılardan temizle."""
+    """NaN/Infinity ve yasaklı ham/iç denetim alanlarını tüm iç içe yapılardan temizle."""
     if value is None or isinstance(value, (bool, int)):
         return value
     if isinstance(value, float):
@@ -94,7 +197,17 @@ def sanitize_for_export(value: Any) -> Any:
 
 
 def export_bundle_json(bundle: AnalysisBundle) -> str:
-    """AnalysisBundle çıktısını NaN/Infinity ve ham e-posta olmadan JSON olarak dışa aktar."""
+    """AnalysisBundle çıktısını yalnızca izin verilen özetler ve provenansla JSON olarak aktar."""
+    public_quality = build_public_quality_summary(bundle.quality)
+    public_bundle = {
+        "metadata": sanitize_for_export(bundle.metadata),
+        "quality": public_quality,
+        "historical_metrics": sanitize_for_export(bundle.historical_metrics),
+        "removal": sanitize_for_export(bundle.removal),
+        "recommendations": sanitize_for_export(bundle.recommendations),
+        "model_card": sanitize_for_export(bundle.model_card),
+        "evaluation": sanitize_for_export(bundle.evaluation),
+    }
     payload = {
         "export_type": "devrescue_analysis_bundle",
         "provenance": {
@@ -102,13 +215,14 @@ def export_bundle_json(bundle: AnalysisBundle) -> str:
             "schema_version": bundle.metadata.schema_version,
             "analysis_cutoff": bundle.metadata.analysis_cutoff.isoformat(),
             "status": bundle.metadata.status,
-            "windows": bundle.quality.get("windows", {}),
+            "windows": public_quality.get("windows", {}),
+            "identity_provenance": public_quality.get("identity_provenance", {}),
             "real_vs_hypothetical_note": (
                 "Ayrılma sonrası a_after gerçek R12 katkılarından, a_potential ise yeterli eğitim "
                 "varsayımı altındaki varsayımsal etkiden türetilmiştir."
             ),
         },
-        "bundle": sanitize_for_export(bundle),
+        "bundle": public_bundle,
     }
     return json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
 
