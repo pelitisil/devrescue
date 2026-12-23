@@ -1,6 +1,7 @@
 import json
 import shutil
 from dataclasses import replace
+from pathlib import PurePosixPath
 
 import pytest
 from sklearn.ensemble import RandomForestClassifier
@@ -211,6 +212,42 @@ def test_invalid_metadata_is_rejected_without_writing_final_files(tmp_path, unsu
         artifacts.save_model_bundle(replace(source, model_card=invalid_card), model_path)
 
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("version", [3.0, "3", True, False, None, 2, 4])
+def test_model_card_schema_version_requires_integer_three(tmp_path, version):
+    bundle = make_bundle()
+    card = {**bundle.model_card, "feature_schema_version": version}
+    with pytest.raises(ValueError, match="model_card feature schema version"):
+        artifacts.save_model_bundle(replace(bundle, model_card=card), tmp_path / "model.joblib")
+
+
+@pytest.mark.parametrize("filename", ["model_card.json", "feature_columns.json"])
+def test_sidecar_rejects_float_schema_version(tmp_path, filename):
+    model = tmp_path / "model.joblib"
+    artifacts.save_model_bundle(make_bundle(), model)
+    path = tmp_path / filename
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["feature_schema_version"] = 3.0
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match=filename):
+        artifacts.load_model_bundle(model)
+
+
+@pytest.mark.parametrize("path", [r"\\server\share\model.joblib", "//server/share/model.joblib"])
+def test_network_paths_rejected_before_io_on_posix(monkeypatch, path):
+    class PosixPathWithoutIO(PurePosixPath):
+        def expanduser(self):
+            return self
+
+        def resolve(self):
+            pytest.fail("Network path reached filesystem resolution")
+
+    monkeypatch.setattr(artifacts, "Path", PosixPathWithoutIO)
+    with pytest.raises(ValueError, match="local filesystem"):
+        artifacts.load_model_bundle(path)
+    with pytest.raises(ValueError, match="local filesystem"):
+        artifacts.save_model_bundle(make_bundle(), path)
 
 
 def test_network_paths_are_not_loaded():

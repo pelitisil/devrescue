@@ -41,7 +41,8 @@ def _validate_ml_snapshot(
         raise TypeError("snapshot must be a GraphSnapshot.")
     if not isinstance(snapshot.metadata, Metadata):
         raise ValueError("snapshot.metadata must be a Metadata value.")
-    if snapshot.metadata.schema_version != SCHEMA_VERSION:
+    version = snapshot.metadata.schema_version
+    if type(version) is not int or version != SCHEMA_VERSION:
         raise ValueError("snapshot.metadata.schema_version must match the current schema.")
     if snapshot.metadata.purpose != "ml":
         raise ValueError("snapshot.metadata.purpose must be 'ml'.")

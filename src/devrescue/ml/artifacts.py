@@ -7,7 +7,7 @@ import zlib
 from collections.abc import Mapping
 from dataclasses import replace
 from numbers import Real
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import joblib
@@ -101,7 +101,8 @@ def load_model_bundle(model_path: str | Path) -> ModelBundle:
     evaluation = _read_json(paths["evaluation"], "evaluation.json")
     feature_columns = _read_json(paths["feature_columns"], "feature_columns.json")
 
-    if model_card != json.loads(_encode_json(bundle.model_card)):
+    expected_card = json.loads(_encode_json(bundle.model_card))
+    if not _has_current_schema(model_card) or model_card != expected_card:
         raise ValueError("model_card.json does not match the saved ModelBundle.")
     if evaluation != json.loads(_encode_json(bundle.evaluation)):
         raise ValueError("evaluation.json does not match the saved ModelBundle.")
@@ -109,7 +110,7 @@ def load_model_bundle(model_path: str | Path) -> ModelBundle:
         "feature_columns": list(bundle.feature_columns),
         "feature_schema_version": bundle.feature_schema_version,
     }
-    if feature_columns != expected_features:
+    if not _has_current_schema(feature_columns) or feature_columns != expected_features:
         raise ValueError("feature_columns.json does not match the saved ModelBundle.")
 
     return replace(bundle, artifact_paths=paths)
@@ -126,7 +127,7 @@ def assert_artifact_paths_available(model_path: str | Path) -> None:
 
 def _artifact_paths(model_path: str | Path) -> dict[str, Path]:
     supplied_path = Path(model_path).expanduser()
-    if supplied_path.drive.startswith("\\\\"):
+    if PureWindowsPath(supplied_path).drive.startswith("\\\\"):
         raise ValueError("ModelBundle artifacts must use a local filesystem path.")
     model = supplied_path.resolve()
     paths = {"evaluation_model": model}
@@ -171,7 +172,7 @@ def _validate_bundle(bundle: Any) -> None:
         raise ValueError("ModelBundle model_card and evaluation must be JSON objects.")
     if bundle.model_card.get("feature_columns") != list(FEATURE_COLUMNS):
         raise ValueError("ModelBundle model_card feature order does not match the schema.")
-    if bundle.model_card.get("feature_schema_version") != SCHEMA_VERSION:
+    if not _has_current_schema(bundle.model_card):
         raise ValueError("ModelBundle model_card feature schema version is invalid.")
 
     card_threshold = _validated_threshold(bundle.model_card.get("threshold"), "model_card")
@@ -206,6 +207,13 @@ def _encode_json(value: Any) -> str:
         ) + "\n"
     except (TypeError, ValueError, OverflowError) as error:
         raise ValueError(f"Artifact metadata is not valid standard JSON: {error}") from error
+
+
+def _has_current_schema(data: Any) -> bool:
+    if not isinstance(data, Mapping):
+        return False
+    version = data.get("feature_schema_version")
+    return type(version) is int and version == SCHEMA_VERSION
 
 
 def _read_json(path: Path, label: str) -> Any:

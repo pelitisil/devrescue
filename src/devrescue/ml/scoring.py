@@ -39,7 +39,7 @@ def score_pairs(
         raise ValueError("context.ml_snapshot must be a GraphSnapshot.")
     metadata = context.metadata
     snapshot = context.ml_snapshot
-    if metadata.schema_version != SCHEMA_VERSION:
+    if type(metadata.schema_version) is not int or metadata.schema_version != SCHEMA_VERSION:
         raise ValueError("context.metadata.schema_version must match the current schema.")
     _validate_ml_status(metadata.status, "context metadata")
     if not _is_utc_datetime(metadata.analysis_cutoff):
