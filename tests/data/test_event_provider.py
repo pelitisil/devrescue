@@ -361,3 +361,49 @@ def test_invalid_cutoff_does_not_run_technical_provider(local_config, cutoff):
     config, _, _ = local_config
     with pytest.raises(RawInputError, match="UTC"):
         get_events_asof(load_events(config), cutoff)
+
+
+@pytest.mark.parametrize(
+    ("changes", "status", "rejected"),
+    [
+        pytest.param((), "partial", 0, id="no-commits"),
+        pytest.param(([], []), "partial", 0, id="valid-empty-lists"),
+        pytest.param(("missing", []), "partial", 1, id="missing-and-empty"),
+        pytest.param(("missing", "valid"), "partial", 1, id="missing-and-valid"),
+        pytest.param(("missing", "missing"), "unsupported", 2, id="all-missing"),
+        pytest.param((None, {}), "unsupported", 2, id="invalid-collections"),
+        pytest.param(([{}], [None]), "unsupported", 2, id="invalid-rows"),
+        pytest.param(("missing", [None]), "unsupported", 2, id="mixed-unusable"),
+    ],
+)
+def test_technical_source_support_preserves_social_events(local_config, changes, status, rejected):
+    config, archive, persist = local_config
+    archive["commits"] = archive["commits"][: len(changes)]
+    for commit, value in zip(archive["commits"], changes, strict=True):
+        if value == "missing":
+            del commit["changes"]
+        elif value != "valid":
+            commit["changes"] = value
+    persist()
+
+    clean = load_events(config)
+    events = get_events_asof(clean, config.cutoff)
+    assert clean.metadata.status == events.metadata.status == status
+    assert len(clean.raw_commit_files) == len(events.contributions) == changes.count("valid")
+    assert len(clean.raw_comments) == 4
+    assert {row["source_comment_id"] for row in events.comments} == {21, 22, 23}
+    assert [row["source_comment_id"] for row in get_target_comments(clean, CUTOFF, END)] == [22]
+    assert events.quality["archive"] == clean.quality["archive"]
+    assert len(events.quality["archive"]["quarantined_rows"]) == rejected
+    for bundle in (clean, events):
+        assert bundle.metadata.schema_version == 3
+        assert "rxjava_pr_comment_coverage_unverified" in bundle.metadata.warnings
+        unavailable = "technical_changes_unavailable" in bundle.metadata.warnings
+        assert unavailable == (status == "unsupported")
+        assert bundle.quality["identity_provenance"]["observed_until"] is None
+        assert bundle.quality["label_horizon_status"] == "INCOMPLETE_HORIZON"
+    if status == "unsupported":
+        assert events.quality["technical"]["coverage_complete"] is False
+        assert events.quality["technical"]["deletion_validation_complete"] is False
+        with pytest.raises(ValueError, match="status"):
+            build_analysis_context(clean, config.cutoff, {})

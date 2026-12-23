@@ -3,8 +3,8 @@
 **Beyza Ayan · V5-A · 18 Aralık 2026 · Ortak şema 3**
 
 > **23 Aralık güncellemesi.** §1–7 önceki kaydı ve o tarihte açık olan
-> işleri korur. Güncel veri teslimatı ve mutabakat §8–9'da yer alır.
-> Kişi 1'in paketleri akran incelemesine hazır. Ekip kabulü açık.
+> işleri korur. §8–9 düzeltme öncesi paketleri ve mutabakatı, §10 son
+> teknik düzeltmeyi belgelemektedir. Yeni üretim ve ekip kabulü bekleniyor.
 
 Bu kayıt [Kişi 1 PRD 1.3](prd/01_Kisi_1_Veri_Kimlik.md) ile
 [Ortak PRD 1.3 §14–15](prd/00_Ortak_PRD_1_3.md) için mevcut kanıtı ve
@@ -40,10 +40,8 @@ ile [bozuk satır testi](../tests/data/test_raw_io.py#L139) geçerli sıfırı,
 karantinayı ve kaynak hatasını ayırır. [Eksik PR sahibi](../tests/data/test_raw_io.py#L189)
 ve [bozuk dosya listesi](../tests/data/test_raw_io.py#L225) ayrı denetlenir.
 Kişi 1 PRD §4, teknik ağı desteklemeyen bir kaynak için `unsupported` ister.
-Tek bir bozuk listenin karantinaya alınması, tüm teknik girdisi eksik bir
-arşivin uçtan uca `unsupported` olarak sunulduğunu kanıtlamaz. Bu durum
-gerçek RxJava koşusundan çıkarılamaz. Ana dosya hataları sağlayıcıda
-`RawInputError` ile bildirilir.
+İlk incelemede açık kalan bu durum §10'daki sentetik testle doğrulandı.
+Ana dosya hataları sağlayıcıda `RawInputError` ile bildirilir.
 
 ## 3. Ortak kabul ölçütlerine katkı
 
@@ -222,7 +220,7 @@ gözlem kapsamı ile Kişi 3'ün dönemsel veri entegrasyonu ayrıca çözülmel
 
 ## 8. V5-B veri teslimatı · 23 Aralık 2026
 
-**Kişi 1'in gerçek veri paketi Zeynep'in incelemesine hazır.** Üretim
+**Düzeltme öncesi V5-B paketleri.** Üretim
 `7a3461f9809f560edd175c5a7efca4771a3107b5` üzerinde yapıldı. Bu sürüm PR #25
 ve grafik şema denetimini ekleyen PR #28'i içeriyor. Her iki çalıştırmada
 çalışma ağacı temizdi. İki ayrı Python sürecinde `code.dirty=false`,
@@ -345,4 +343,28 @@ sağlayıcı ve denetim yardımcılarının çıktısıyla karşılaştırıldı
 katkı yokluğunu kanıtlamaz. Proxy etkinleştirilmedi. Gerçek negatif etiket,
 eğitim veya RF değerlendirmesi üretilmedi. [KAB06 incelemesi](person1-kab06-review.md)
 ve [gereksinim denetimi](person1-prd-checklist.md) açık işleri ayırır.
-Zeynep'in bu paketler için onayı bekleniyor. **G3 ve G4 açık.**
+**G3 ve G4 açık.**
+
+## 10. PRD 1.3 satır 55 · Teknik bulgu kapandı · 23 Aralık 2026
+
+`30c9d5269b812dac5fd63b7e6ec41f0023edfe9e` tabanı ve yerel düzeltme,
+mevcut `artifacts/person1-v5-env` ortamında sınandı. Commit varsa ve
+hiçbir geçerli boş `changes` listesi veya kullanılabilir dosya olayı
+yoksa hem arşiv hem kesim `unsupported` döner. Kapsam ve silme
+doğrulaması tamamlanmış sayılmaz. Sosyal geçmiş, gözlenen hedef yorumlar
+ve karantina korunur. Analiz bağlamı bu girdiyi reddeder. Boş commit
+koleksiyonu, geçerli boş liste ve kısmi eksiklik `partial` kalır.
+
+[Sekiz parametrik senaryonun](../tests/data/test_event_provider.py#L365)
+dördü düzeltme öncesinde hatayı gösterdi. Düzeltmeden sonra sekizi de
+geçti. `test_raw_io.py` ve `test_event_provider.py` birlikte **58 geçti**.
+Tek tam pytest koşusunda **929 geçti, 8 atlandı**. Önceki sonuç 921/8 idi.
+Sekiz atlama Windows symlink ayrıcalığına bağlı. Ruff lint, değişen üç
+Python dosyasının format kontrolü ve `git diff --check` geçti.
+
+RxJava'nın beş kesiminde §9'daki geçmiş ve hedef yorumlar, katkılar,
+adaylar ve özellik sayıları değişmedi. C'de 2.409 yorum ve 3.464 katkı,
+beş kesimde 6.198 aday ve 37.188 özellik değeri doğrulandı. Şema 3,
+`partial`, `observed_until=null` ve `INCOMPLETE_HORIZON` korundu.
+§8'deki paketler önceki üreticiye aittir. Yeni üretim ve Zeynep'in
+incelemesi kod commit'inden sonra yapılacak.

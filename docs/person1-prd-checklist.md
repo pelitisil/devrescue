@@ -1,6 +1,8 @@
 # Kişi 1 · PRD gereksinimlerinin teslim kontrolü
 
-**23 Aralık 2026 · Beyza Ayan · `7a3461f9809f560edd175c5a7efca4771a3107b5`**
+**23 Aralık 2026 · Beyza Ayan · İlk inceleme `7a3461f9809f560edd175c5a7efca4771a3107b5`**
+
+Satır 55'in kapanışı `30c9d52` tabanındaki yerel düzeltmeyle doğrulandı.
 
 Satır numaraları [Kişi 1 PRD 1.3](prd/01_Kisi_1_Veri_Kimlik.md) ile
 [9 Aralık 2026 tarihli PRD 1.4 sözleşme ekinin](decisions.md#L18) depodaki
@@ -45,7 +47,7 @@ T yalnız ilgili satırın kapsamını belirtir.
 | 51 | KAB01 ortak incelemesi ve KAB03'ün kalan ML kapsamı | E | Zeynep'in yeni fiziksel paket incelemesi ile Kişi 3 ve 4'ün dönemsel etiket ve ML kabulü bekleniyor. |
 | 53 | Kesim anı, gelecek kanıtının dışlanması, geçerli sıfır ve kusur ayrımı | T | [Sonraki kimlik](../tests/data/test_event_provider.py#L205), [gelecek rename](../tests/data/test_technical_modules.py#L164), [boş kaynak](../tests/data/test_event_exports.py#L292). Toptan teknik eksiklik ayrı satırda. |
 | 55 | Tek bozuk kayıt için karantina ve bozuk ana dosya için hata | T | [Geçerli kardeş kayıtlar](../tests/data/test_raw_io.py#L139), [ana belge hatası](../tests/data/test_raw_io.py#L124). Sağlayıcı ana kaynak hatasını `RawInputError` ile bildirir. |
-| 55 | Kaynağın hiçbir teknik dosya listesi sağlamaması durumunda `unsupported` | K | Aşağıdaki karşı örnekte iki eksik liste de karantinaya alınıyor fakat paket `partial` kalıyor. |
+| 55 | Kullanılabilir teknik dosya listesi bulunmadığında `unsupported` | T | [Sekiz regresyon senaryosu](../tests/data/test_event_provider.py#L365) arşiv ve kesim durumunu, sosyal kayıtları ve karantinayı doğruluyor. |
 | 59 | G0 ortak şema ve fixture, G1 profil ve sayımlar, G2 kesim ve üretim | T | [Ortak fixture](../tests/fixtures/normalized_events.json), alan profili, kimlik kapsamı ve V5-B komutları. Yalnız Kişi 1 kanıtları. |
 | 59 | G3 tüm tüketiciler ve G4 ekip teslimi | E | Veri sağlayıcısının kurulumu geçti. Gerçek risk, UI, ML değerlendirmesi, ürün kabulü ve ekip provası açık. |
 | 61 | Tek fixture ve koordinasyonsuz imza değişikliği yapmama | T | Mevcut şema ve imzalar korundu. 1.4 alanları `quality.identity_provenance` içinde. |
@@ -68,9 +70,9 @@ T yalnız ilgili satırın kapsamını belirtir.
 | 30 | Model kartı ve Streamlit'e kadar gerçek aktarım | E | Eğitimli gerçek model yok. UI-03'te ekranın düz alanları okuduğu gösterildi. |
 | 31 | Etkilenen roller ve kalan ortak entegrasyon | E | Kişi 1 veri yüzeyi hazır. Grafik girişinde INT-01 düzeldi. Diğer katmanlar, gerçek ML, risk ve UI için sahipleriyle yeniden kabul gerekiyor. |
 
-## Kişi 1'in açık düzeltmesi · PRD 1.3 satır 55
+## Kapatılan bulgu · PRD 1.3 satır 55
 
-**Yeniden üretim.** [Mevcut iki commit'li yerel fixture](../tests/data/test_event_provider.py#L98)
+**Düzeltme öncesi.** [Mevcut iki commit'li yerel fixture](../tests/data/test_event_provider.py#L98)
 ayrı geçici dizinlerde kuruldu. Her denemede sırasıyla 0, 1 ve 2 commit'ten
 `changes` alanı kaldırıldı. Fixture'ın `write_archive` işleviyle sentetik
 kaynak ve manifest yeniden yazıldı. `load_events(config)` ardından
@@ -82,24 +84,26 @@ kaynak ve manifest yeniden yazıldı. `load_events(config)` ardından
 | 1 | 1 | 1 | partial / partial |
 | 2 | 0 | 0 | partial / partial |
 
-[Okuyucu](../src/devrescue/data/raw_io.py#L223) eksik listeyi
-`invalid_changes_collection` ile kaydediyor. [Arşiv](../src/devrescue/data/event_provider.py#L173)
-ve [kesim](../src/devrescue/data/event_provider.py#L420) metadatası
-`partial` üretiyor. Tüm listeler eksikken tüketici bu veriyi eksik ama
-kullanılabilir teknik kapsam sanabilir. Gerçek RxJava'daki iki
-`changes=[]` satırı geçerli boş liste olduğu için bu duruma girmez.
+**Düzeltme sonrası.** [Okuyucu](../src/devrescue/data/raw_io.py#L395)
+geçerli boş listeyi karantina sırasında dönen boş listeden ayırır.
+[Arşiv](../src/devrescue/data/event_provider.py#L177) ve
+[kesim](../src/devrescue/data/event_provider.py#L429) aynı durumu bildirir.
 
-**Kapanış ölçütü.** Beyza sağlayıcıda teknik kaynağın tümüyle eksik
-olduğunu geçerli boş arşivden, boş listeden ve tek bozuk kayıttan ayırmalı.
-[Mevcut durum sözleşmesi](../contracts/types.py#L24) içindeki `unsupported`
-davranışı için kalıcı regresyon eklemeli. Uygun tüketicinin desteklenmeyen
-teknik girdiyi geçerli sıfır saymadığı da sınanmalı. Bu incelemede üretici
-değiştirilmedi. Sonraki üretici değişikliği yeni manifest ve tekrar denetim
-gerektirir.
+| Kaynak | Clean / AsOf |
+| --- | --- |
+| Commit koleksiyonu boş veya tüm listeler geçerli ve boş | partial / partial |
+| Eksik listenin yanında geçerli boş liste veya kullanılabilir dosya olayı var | partial / partial |
+| Commit var ancak listelerin tamamı eksik, geçersiz veya yalnız bozuk satırlar içeriyor | unsupported / unsupported |
+
+Ham karantina nedenleri ve sosyal yorumlar korunur. Son durumda
+`technical_changes_unavailable` uyarısı verilir ve analiz bağlamı
+desteklenmeyen girdiyi reddeder. [Kabul §10](person1-acceptance.md)
+test ve gerçek veri sonuçlarını kaydeder.
 
 ## Karar
 
-Veri paketleri Zeynep'in incelemesine hazır. Beyza'nın bu sürüm için UI
-incelemesi kayda geçti. Kişi 1'in tüm PRD koşulları henüz kapanmadı.
+31 madde doğrulandı, 7 ekip bağımlılığı açık. Kişi 1'in bağımsız teknik
+bulgusu kalmadı. Yeni paketler kod commit'inden sonra üretilip Zeynep'in
+incelemesine sunulacak.
 Kapsam proxy'si, gerçek etiketler ve eğitim için ekip kararı bekleniyor.
 G3 ve G4 açık.
