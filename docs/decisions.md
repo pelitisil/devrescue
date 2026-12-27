@@ -14,6 +14,7 @@
 | 2026-12-13 | Tam SHA referans sürümü ve sabit manifest hash'i birlikte doğrulanır ve taşınır | Tümü | Onaylandı, ML ve model kartı uyarlaması bekliyor |
 | 2026-12-13 | RxJava PR yorum kapsamı doğrulanana kadar `observed_until=null` ve `INCOMPLETE_HORIZON` korunur | Tümü | Onaylandı, sağlayıcıda uygulanıyor |
 | 2026-12-13 | Son PR açılışının yorum kapsamı proxy'si olarak değerlendirilmesi | Tümü | Bekleyen Yöntem Kararı |
+| 2026-12-23 | Son PR açılışının açık seçimle ML kapsam varsayımı olarak kullanılması | Tümü | Onaylandı |
 
 ## 2026-12-09 — SHA Bazlı Geriye Dönük Kimlik Standardizasyonu (PRD 1.4 Sözleşme Eki)
 
@@ -60,7 +61,7 @@ Forest modeli ve mevcut dört ML dönemi korunur.
    Kapsam doğrulanana kadar kesin negatif etiket ve doğrulanmış tam ufuklu
    RF değerlendirmesi üretilemez.
 
-### Bekleyen Yöntem Kararı — Son PR açılışı proxy'si
+### Bekleyen Yöntem Kararı — Son PR açılışı proxy'si (13 Aralık tarihsel kaydı)
 
 Son PR açılışının kapsam varsayımı olarak kullanılması ve bu varsayımla
 eğitime başlanması onay bekler. Olası provenans alanları ve değerleri
@@ -117,3 +118,14 @@ sürüm ve doğrulama kanıtıyla eklenir. Test başarısına bakarak dönemler 
   dayanan kapsam önerisi hâlen karar bekliyor. `build_temporal_dataset`
   bağlantısı hazır değil ve doğrulanmamış gözlem kapsamıyla gerçek eğitim
   başlayamıyor. Yeni bir yöntem veya şema değişikliği yapılmadı.
+
+### 23 Aralık 2026 · Onaylanan kapsam varsayımı
+
+Ekip, 13 Aralık taslağındaki dört alanı ve değerlerini onayladı. Önceki
+bekleme durumu sona erdi. Yeni gözlem kanıtı bulunmadı. Sağlayıcıda
+`observed_until=null`, `INCOMPLETE_HORIZON` ve kapsam uyarısı korunur.
+ML, [açık seçimle](contracts.md) son PR açılışını
+(`2015-08-04T23:04:06Z`) yalnızca varsayımsal sınır olarak kullanabilir.
+Negatif etiket, hedef aralıkta ilişkinin arşivde gözlenmediği anlamına
+gelir. Deney ve sonuçlar bu sınırlılıkla raporlanır. RF, altı özellik,
+dört dönem ve örnekleme değişmez.

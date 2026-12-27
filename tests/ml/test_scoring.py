@@ -1,4 +1,5 @@
 from copy import deepcopy
+from dataclasses import replace
 from datetime import datetime, timezone
 
 import numpy as np
@@ -484,6 +485,14 @@ def test_missing_or_invalid_final_refit_period_data_is_unavailable(card_changes,
     assert result.score_type == "unavailable"
     assert result.eligible is True
     assert reason in result.reason
+
+
+@pytest.mark.parametrize("version", [3.0, "3", True, False, None, 2, 4])
+def test_context_schema_version_requires_integer_three(version):
+    context = make_context()
+    context = replace(context, metadata=replace(context.metadata, schema_version=version))
+    with pytest.raises(ValueError, match="context.metadata.schema_version"):
+        score_pairs(context, [("dev:a", "dev:b")], None)
 
 
 def test_context_and_snapshot_cutoffs_must_match():

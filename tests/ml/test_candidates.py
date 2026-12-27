@@ -1,11 +1,13 @@
 import math
 from copy import deepcopy
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from contracts.types import GraphSnapshot, Metadata
 from devrescue.ml.candidates import generate_candidates
+from devrescue.ml.features import compute_pair_features
 
 
 def make_snapshot(
@@ -38,6 +40,16 @@ def make_snapshot(
         modules=tuple(modules),
         technical_edges=tuple(technical_edges),
     )
+
+
+@pytest.mark.parametrize("version", [3.0, "3", True, False, None, 2, 4])
+@pytest.mark.parametrize("operation", [generate_candidates, compute_pair_features])
+def test_snapshot_schema_version_requires_integer_three(version, operation):
+    pair = ("dev:a", "dev:b")
+    snapshot = make_snapshot(social_nodes=pair)
+    snapshot = replace(snapshot, metadata=replace(snapshot.metadata, schema_version=version))
+    with pytest.raises(ValueError, match="snapshot.metadata.schema_version"):
+        operation(snapshot, pair if operation is compute_pair_features else [])
 
 
 def test_old_tie_is_excluded_independent_of_pair_direction():

@@ -1,13 +1,24 @@
+import builtins
 import json
+import sys
 from copy import deepcopy
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, call
 
 import pytest
 
-from contracts.types import FEATURE_COLUMNS, GraphSnapshot, Metadata
+from contracts.types import (
+    FEATURE_COLUMNS,
+    AnalysisContext,
+    CleanEventBundle,
+    GraphSnapshot,
+    Metadata,
+)
 from devrescue.errors import ModuleNotReady
+from devrescue.ml.artifacts import load_model_bundle, save_model_bundle
 from devrescue.ml.candidates import generate_candidates
 from devrescue.ml.dataset import (
     PreparedSplit,
@@ -16,6 +27,7 @@ from devrescue.ml.dataset import (
 )
 from devrescue.ml.labels import LabelingError
 from devrescue.ml.splits import SplitPeriod, validate_split_spec
+from devrescue.ml.training import refit_and_evaluate
 
 
 def read_split_spec():
@@ -356,6 +368,296 @@ def test_generator_history_pairs_are_rejected():
         assemble_temporal_dataset(split_spec, prepared)
 
 
-def test_build_temporal_dataset_remains_not_ready():
-    with pytest.raises(ModuleNotReady):
+def test_build_temporal_dataset_without_provider(monkeypatch):
+    monkeypatch.setitem(sys.modules, "devrescue.data.event_provider", None)
+    with pytest.raises(ModuleNotReady, match="prepare_ml_event_inputs"):
         build_temporal_dataset(None, {})
+
+
+def test_missing_provider_dependency_propagates(monkeypatch):
+    original_import = builtins.__import__
+
+    def import_module(name, *args, **kwargs):
+        if name == "devrescue.data.event_provider":
+            raise ModuleNotFoundError("dependency missing", name="dependency")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", import_module)
+    with pytest.raises(ModuleNotFoundError, match="dependency missing"):
+        build_temporal_dataset(None, {})
+
+
+@pytest.fixture
+def fake_provider(monkeypatch):
+    spec = read_split_spec()
+    periods = validate_split_spec(spec)
+    splits = make_prepared_splits(spec)
+    provenance = {
+        "identity_policy": "strict_historical",
+        "sha_reference_version": None,
+        "sha_reference_manifest_hash": None,
+        "sha_observed_on": None,
+        "observed_until": None,
+    }
+    clean = CleanEventBundle(
+        metadata=replace(
+            splits["train_a"].snapshot.metadata, purpose="archive", status="partial",
+            warnings=("archive_coverage",), window_start=None, window_end=None,
+        ),
+        raw_comments=(), raw_commit_files=(), identity_map=(), module_rules={},
+        quality={"identity_provenance": provenance, "archive": {"counts": [42]}},
+    )
+    inputs = {}
+    for period in periods:
+        split = splits[period.name]
+        snapshot = replace(
+            split.snapshot, metadata=replace(split.snapshot.metadata, status="partial")
+        )
+        context = AnalysisContext(
+            metadata=replace(snapshot.metadata, warnings=(f"coverage-{period.name}",)),
+            historical_snapshot=make_snapshot(period, empty=True),
+            technical_active_snapshot=make_snapshot(period, empty=True),
+            ml_snapshot=snapshot,
+            history_social_pairs=split.history_social_pairs,
+            model_info={},
+            quality={
+                "identity_provenance": provenance.copy(),
+                "cutoff": {"identity": {"period": period.name}},
+                "coverage_warnings": [{"module": period.name}],
+                "archive_comment_reconciliation": {"counts": [3]},
+                "label_horizon_status": "INCOMPLETE_HORIZON",
+                "technical": {
+                    "identity_provenance": provenance.copy(),
+                    "unmatched": {period.name: 2},
+                },
+                "social_quarantine": (comment("dev:b", "dev:d", period.cutoff),),
+            },
+        )
+        inputs[period.name] = SimpleNamespace(
+            context=context,
+            horizon_status="INCOMPLETE_HORIZON",
+            observed_until=period.label_end,
+            target_comments=(
+                comment("dev:b", "dev:a", period.cutoff),
+                comment("dev:a", "dev:new", period.cutoff),
+                comment("dev:a", "dev:d", period.cutoff),
+            ),
+        )
+    prepare = Mock(side_effect=lambda clean_events, period: inputs[period.name])
+    monkeypatch.setitem(
+        sys.modules, "devrescue.data.event_provider", SimpleNamespace(prepare_ml_event_inputs=prepare)
+    )
+    return clean, spec, inputs, prepare
+
+
+@pytest.fixture
+def synthetic_complete_provider(fake_provider):
+    for events in fake_provider[2].values():
+        events.horizon_status = "COMPLETE_HORIZON"
+        events.context.quality["label_horizon_status"] = events.horizon_status
+    return fake_provider
+
+
+def test_build_from_synthetic_provider(synthetic_complete_provider):
+    clean, spec, inputs, prepare = synthetic_complete_provider
+    original = deepcopy((clean, spec, inputs))
+    baseline = assemble_temporal_dataset(spec, make_prepared_splits(spec))
+    dataset = build_temporal_dataset(clean, spec)
+
+    assert prepare.call_args_list == [call(clean, p) for p in validate_split_spec(spec)]
+    assert dataset.feature_columns == FEATURE_COLUMNS
+    assert dataset.rows == tuple(
+        row | {"y": int((row["u"], row["v"]) == ("dev:a", "dev:b"))}
+        for row in baseline.rows
+    )
+    quality = dataset.quality
+    assert quality["identity_provenance"] == clean.quality["identity_provenance"]
+    assert quality["source_metadata"]["source_manifest_hash"] == clean.metadata.source_manifest_hash
+    assert quality["source_metadata"]["window_end"] is None
+    assert quality["status"] == "partial"
+    assert quality["archive"] == clean.quality["archive"]
+    quality["archive"]["counts"].clear()
+    assert set(quality["warnings"]) == {"archive_coverage", *(f"coverage-{n}" for n in inputs)}
+    for name, events in inputs.items():
+        period = quality["periods"][name]
+        assert period["metadata"]["status"] == "partial"
+        assert period["technical"] == events.context.quality["technical"]
+        assert "archive" not in period
+        for key in (
+            "cutoff", "social_quarantine", "label_horizon_status",
+            "coverage_warnings", "archive_comment_reconciliation",
+        ):
+            assert period[key] == events.context.quality[key]
+        period["cutoff"]["identity"].clear()
+        period["social_quarantine"][0].clear()
+        period["coverage_warnings"][0].clear()
+        period["archive_comment_reconciliation"]["counts"].clear()
+        assert period["observed_until"] == baseline.quality["periods"][name]["observed_until"]
+    quality["periods"]["test"]["technical"]["unmatched"].clear()
+    quality["identity_provenance"].clear()
+    assert (clean, spec, inputs) == original
+
+
+@pytest.mark.parametrize("name", ["train_a", "train_b", "validation", "test"])
+@pytest.mark.parametrize("missing", [True, False])
+def test_provider_checks_horizons_before_any_label(synthetic_complete_provider, monkeypatch, name, missing):
+    clean, spec, inputs, prepare = synthetic_complete_provider
+    events = inputs[name]
+    events.observed_until = None if missing else events.observed_until - timedelta(microseconds=1)
+    label = Mock()
+    monkeypatch.setattr("devrescue.ml.dataset.label_candidate_pairs", label)
+    with pytest.raises(LabelingError, match=name) as error:
+        build_temporal_dataset(clean, spec)
+    assert error.value.error_code == "INCOMPLETE_HORIZON"
+    assert prepare.call_count == 4
+    label.assert_not_called()
+
+
+@pytest.mark.parametrize("status", ["INCOMPLETE_HORIZON", "unknown", None])
+def test_sufficient_date_cannot_override_unverified_status(
+    synthetic_complete_provider, monkeypatch, status
+):
+    clean, spec, inputs, prepare = synthetic_complete_provider
+    if status is None:
+        del inputs["test"].horizon_status
+    else:
+        inputs["test"].horizon_status = status
+    label = Mock()
+    monkeypatch.setattr("devrescue.ml.dataset.label_candidate_pairs", label)
+    with pytest.raises(LabelingError, match="test: .*horizon_status") as error:
+        build_temporal_dataset(clean, spec)
+    assert error.value.error_code == "INCOMPLETE_HORIZON"
+    assert prepare.call_count == 4
+    label.assert_not_called()
+
+
+def test_incomplete_status_blocks_labels_without_proxy(fake_provider):
+    clean, spec, _, _ = fake_provider
+    with pytest.raises(LabelingError, match="horizon_status") as error:
+        build_temporal_dataset(clean, spec)
+    assert error.value.error_code == "INCOMPLETE_HORIZON"
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["identity_policy", "sha_reference_version", "sha_reference_manifest_hash", "sha_observed_on"],
+)
+@pytest.mark.parametrize("technical", [True, False])
+def test_conflicting_provider_provenance(synthetic_complete_provider, field, technical):
+    clean, spec, inputs, _ = synthetic_complete_provider
+    quality = inputs["test"].context.quality
+    if technical:
+        quality = quality["technical"]
+    quality["identity_provenance"][field] = "different"
+    original = deepcopy((clean, spec, inputs))
+    with pytest.raises(ValueError, match=field):
+        build_temporal_dataset(clean, spec)
+    assert (clean, spec, inputs) == original
+
+
+def test_provider_runtime_error_propagates(fake_provider):
+    clean, spec, _, prepare = fake_provider
+    prepare.side_effect = ModuleNotFoundError("dependency missing", name="dependency")
+    with pytest.raises(ModuleNotFoundError, match="dependency missing"):
+        build_temporal_dataset(clean, spec)
+
+
+@pytest.fixture
+def proxy_provider(fake_provider):
+    clean, spec, inputs, _ = fake_provider
+    clean.quality["label_horizon_status"] = "INCOMPLETE_HORIZON"
+    for events in inputs.values():
+        events.observed_until = None
+    path = Path(__file__).resolve().parents[2] / "config" / "ml.json"
+    return clean, spec, inputs, json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_assumed_coverage_round_trip(proxy_provider, tmp_path):
+    clean, spec, inputs, config = proxy_provider
+    original = deepcopy(proxy_provider)
+    proxy = config["assumed_coverage"]
+    with pytest.raises(LabelingError, match="horizon_status"):
+        build_temporal_dataset(clean, spec)
+    dataset = build_temporal_dataset(clean, spec, assumed_coverage=proxy)
+    assert any("not observed in the archive" in msg for msg in dataset.quality["limitations"])
+    assert all(
+        period["label_class_status"] == "two_classes"
+        for period in dataset.quality["periods"].values()
+    )
+    before = deepcopy(dataset)
+    bundle = refit_and_evaluate(dataset, config)
+    path = tmp_path / "model.joblib"
+    save_model_bundle(bundle, path)
+    loaded = load_model_bundle(path)
+    assert loaded.model_card == bundle.model_card
+    assert set(dataset.quality["limitations"]) <= set(loaded.model_card["limitations"])
+    assert loaded.model_card["identity_provenance"] == clean.quality["identity_provenance"]
+    assert loaded.model_card["status"] == "partial"
+    for result in loaded.evaluation.values():
+        assert any("not observed in the archive" in msg for msg in result["warnings"])
+    assert any("not observed in the archive" in msg for msg in loaded.model_card["limitations"])
+    for record in (dataset.quality, loaded.model_card, *dataset.quality["periods"].values(),
+                   *loaded.model_card["periods"].values(), *loaded.evaluation.values()):
+        assert record["observed_until"] is None
+        assert record["label_horizon_status"] == "INCOMPLETE_HORIZON"
+        assert proxy.items() <= record.items()
+    assert dataset == before
+    assert proxy_provider == original
+
+
+@pytest.mark.parametrize("invalid", [None, "coverage_basis", "coverage_status", "assumed_observed_until"])
+def test_proxy_training_requires_matching_config(proxy_provider, invalid, monkeypatch):
+    clean, spec, _, config = proxy_provider
+    dataset = build_temporal_dataset(clean, spec, assumed_coverage=config["assumed_coverage"])
+    if invalid is None:
+        del config["assumed_coverage"]
+    else:
+        config["assumed_coverage"][invalid] = "unknown"
+    factory = Mock()
+    monkeypatch.setattr("devrescue.ml.training._new_random_forest", factory)
+    with pytest.raises(LabelingError, match="assumed_coverage"):
+        refit_and_evaluate(dataset, config)
+    factory.assert_not_called()
+
+
+def test_proxy_rejects_conflicting_source(proxy_provider):
+    clean, spec, inputs, config = proxy_provider
+    inputs["test"].context.quality["label_horizon_status"] = "COMPLETE_HORIZON"
+    with pytest.raises(LabelingError, match="test: conflicting horizon_status"):
+        build_temporal_dataset(clean, spec, assumed_coverage=config["assumed_coverage"])
+
+
+@pytest.mark.parametrize("field", ["coverage_basis", "coverage_status", "assumed_observed_until"])
+@pytest.mark.parametrize("missing", [True, False])
+def test_invalid_assumption(proxy_provider, field, missing):
+    clean, spec, _, config = proxy_provider
+    proxy = config["assumed_coverage"]
+    if missing:
+        del proxy[field]
+    else:
+        proxy[field] = "2015-06-30T00:00:00Z" if field == "assumed_observed_until" else "unknown"
+    with pytest.raises(LabelingError, match="assumed_coverage"):
+        build_temporal_dataset(clean, spec, assumed_coverage=proxy)
+
+
+@pytest.mark.parametrize("name", ["train_a", "train_b", "validation", "test"])
+def test_proxy_conflict_before_labels(proxy_provider, name, monkeypatch):
+    clean, spec, inputs, config = proxy_provider
+    inputs[name].observed_until = inputs[name].context.metadata.analysis_cutoff
+    label = Mock()
+    monkeypatch.setattr("devrescue.ml.dataset.label_candidate_pairs", label)
+    with pytest.raises(LabelingError, match=name):
+        build_temporal_dataset(clean, spec, assumed_coverage=config["assumed_coverage"])
+    label.assert_not_called()
+
+
+@pytest.mark.parametrize("name", ["train_a", "train_b", "validation", "test"])
+def test_training_checks_proxy_before_fit(proxy_provider, name, monkeypatch):
+    clean, spec, _, config = proxy_provider
+    dataset = build_temporal_dataset(clean, spec, assumed_coverage=config["assumed_coverage"])
+    del dataset.quality["periods"][name]["coverage_basis"]
+    fit = Mock()
+    monkeypatch.setattr("devrescue.ml.training._new_random_forest", fit)
+    with pytest.raises(ValueError, match=name):
+        refit_and_evaluate(dataset, config)
+    fit.assert_not_called()

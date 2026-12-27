@@ -179,8 +179,8 @@ tüketicilere taşınır. Altı özellik ve mevcut Random Forest modeli korunur.
 `partial` kabulü PR #26 ile uygulandı. [Birleşik kontrolde](person1-acceptance.md)
 `b830e4c` üzerinde beş gerçek kesimde geçmiş aday ve özellik üretimi
 doğrulandı. Geçmiş F6 grafiğinin uygunluğu hedef dönemin tamlığını göstermez.
-`build_temporal_dataset` henüz `ModuleNotReady` üretir. Doğrulanmış kapsam
-olmaması gerçek etiketleme ve eğitimi engeller.
+O tarihte `build_temporal_dataset` henüz bağlı değildi. Güncel ML kapsam
+seçimi aşağıda açıklanmıştır.
 
 ### SHA referansı ve geçmiş kanıtı
 
@@ -203,5 +203,26 @@ vardır. Bu gözlemler, ilgili hedef dönemde PR yorumlarının eksiksiz
 toplandığını kanıtlamaz. Doğrulanmış kapsam olmadan kesin negatif etiket ve
 doğrulanmış tam ufuklu RF değerlendirmesi üretilemez.
 
-Son PR açılışının proxy olarak kullanılması, [karar kaydında](decisions.md)
-bekleyen bir yöntem önerisidir.
+**23 Aralık 2026 · Onaylanan ML seçimi.** [Ekip kararı](decisions.md)
+uyarınca çağıran, `config/ml.json` içindeki `assumed_coverage` nesnesini
+açıkça iletebilir.
+
+```python
+dataset = build_temporal_dataset(
+    clean_events, split_spec, assumed_coverage=ml_config["assumed_coverage"]
+)
+```
+
+Seçim yapılmazsa eksik ufuk reddedilir. Doğrulanmış yol, açık
+`COMPLETE_HORIZON` durumu ve en az dönem sonuna ulaşan UTC `observed_until`
+gerektirir. Mevcut sağlayıcı bu durumu bildirmez.
+
+Varsayımsal yolda kaynak `observed_until=null` ve
+`label_horizon_status=INCOMPLETE_HORIZON` kalır. ML yalnızca
+`coverage_status="assumed"`, `coverage_basis="last_pr_created_at_proxy"` ve
+`assumed_observed_until="2015-08-04T23:04:06Z"` birleşimini kabul eder.
+Dört dönemin her biri için etkin sınır etiketlemeden önce ve eğitimde
+`label_end` ile karşılaştırılır. Kaynak ve varsayım alanları veri kümesi
+kalitesinde, dönemlerde ve model kartında ayrı tutulur. Negatif etiket
+ilişkinin hedef aralıkta arşivde gözlenmediğini ifade eder. Deney ve
+sonuçları bu varsayımsal kapsam sınırlılığıyla raporlanır.

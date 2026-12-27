@@ -1,6 +1,11 @@
 {
   "owner": "Kişi 3",
   "model": "RandomForestClassifier",
+  "assumed_coverage": {
+    "assumed_observed_until": "2015-08-04T23:04:06Z",
+    "coverage_status": "assumed",
+    "coverage_basis": "last_pr_created_at_proxy"
+  },
   "parameters": {
     "n_estimators": 300,
     "max_depth": 8,
