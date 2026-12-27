@@ -2,7 +2,7 @@
 
 import networkx as nx
 
-from contracts.types import GraphSnapshot, MetricsBundle
+from contracts.types import GraphSnapshot, MetricsBundle, Row
 from devrescue.graphs.builders import build_undirected_social_edges
 
 
@@ -16,9 +16,19 @@ def _build_social_graph(snapshot: GraphSnapshot) -> nx.DiGraph:
     return graph
 
 
+def _summarize_directed_graph(graph: nx.DiGraph) -> Row:
+    components = list(nx.weakly_connected_components(graph))
+    return {
+        "node_count": graph.number_of_nodes(),
+        "edge_count": graph.number_of_edges(),
+        "density": nx.density(graph),
+        "weak_component_count": len(components),
+        "largest_component_size": max((len(group) for group in components), default=0),
+    }
+
+
 def compute_metrics(snapshot: GraphSnapshot) -> MetricsBundle:
     graph = _build_social_graph(snapshot)
-    components = list(nx.weakly_connected_components(graph))
 
     undirected = nx.Graph()
     undirected.add_nodes_from(graph.nodes)
@@ -58,11 +68,7 @@ def compute_metrics(snapshot: GraphSnapshot) -> MetricsBundle:
         metadata=snapshot.metadata,
         developer_metrics=developer_metrics,
         graph_summary={
-            "node_count": graph.number_of_nodes(),
-            "edge_count": graph.number_of_edges(),
-            "density": nx.density(graph),
-            "weak_component_count": len(components),
-            "largest_component_size": max((len(group) for group in components), default=0),
+            **_summarize_directed_graph(graph),
             "undirected_density": nx.density(undirected),
             "connected_component_count": nx.number_connected_components(undirected),
             "community_count": len(communities),
