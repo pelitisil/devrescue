@@ -16,6 +16,7 @@ from sklearn.metrics import confusion_matrix, f1_score, precision_score, recall_
 from contracts.types import FEATURE_COLUMNS, SCHEMA_VERSION, ModelBundle, Row, TemporalDataset
 from devrescue.config import ConfigError, ProjectConfig, parse_utc
 from devrescue.ml.artifacts import assert_artifact_paths_available, save_model_bundle
+from devrescue.ml.coverage import APPROVED_PROXY, LIMITATION, effective_limit, validate_proxy
 from devrescue.ml.sampling import sample_training_negatives
 from devrescue.ml.splits import canonical_split_periods
 
@@ -84,7 +85,7 @@ def fit_and_select_threshold(
         raise ValueError("dataset.rows must be a tuple.")
 
     _validate_split_dates(dataset)
-    _validate_observed_horizons(dataset)
+    _validate_observed_horizons(dataset, ml_config)
     validation_rows = [
         row for row in dataset.rows if row.get("split") == "validation"
     ]
@@ -128,6 +129,9 @@ def fit_and_select_threshold(
         "Validation",
     )
     metrics["threshold_scores"] = threshold_scores
+    if dataset.quality.get("coverage_status") == "assumed":
+        metrics.update(_coverage_fields(dataset.quality))
+        warnings = (*warnings, LIMITATION)
 
     return TrainingResult(
         model=model,
@@ -158,14 +162,7 @@ def refit_and_evaluate(
     if not test_rows:
         raise ValueError("test split is empty.")
 
-    test_period_quality = dataset.quality["periods"]["test"]
-    observed_until_value = test_period_quality.get("observed_until")
-    observed_until = _parse_utc(observed_until_value, "test observed_until")
-    if observed_until < test_period.label_end:
-        raise ValueError(
-            "test observed_until does not reach the canonical test label_end."
-        )
-
+    coverage = _coverage_fields(dataset.quality)
     for index, row in enumerate(test_rows):
         cutoff = _parse_utc(row.get("cutoff"), f"test row {index} cutoff")
         label_end = _parse_utc(row.get("label_end"), f"test row {index} label_end")
@@ -211,9 +208,12 @@ def refit_and_evaluate(
         "Test",
     )
 
+    if coverage.get("coverage_status") == "assumed":
+        test_warnings = (*test_warnings, LIMITATION)
     evaluation: Row = {
         "validation": {
             **selection.validation,
+            **_coverage_fields(dataset.quality["periods"]["validation"]),
             "period": "validation",
             "cutoff": _utc_isoformat(canonical_periods["validation"].cutoff),
             "label_end": _utc_isoformat(canonical_periods["validation"].label_end),
@@ -224,7 +224,7 @@ def refit_and_evaluate(
             "period": "test",
             "cutoff": _utc_isoformat(test_period.cutoff),
             "label_end": _utc_isoformat(test_period.label_end),
-            "observed_until": _utc_isoformat(observed_until),
+            **_coverage_fields(dataset.quality["periods"]["test"]),
             "warnings": list(test_warnings),
         },
     }
@@ -241,6 +241,7 @@ def refit_and_evaluate(
     }
     period_details = {
         period.name: {
+            **_coverage_fields(dataset.quality["periods"][period.name]),
             "feature_start": _utc_isoformat(period.feature_start),
             "cutoff": _utc_isoformat(period.cutoff),
             "label_end": _utc_isoformat(period.label_end),
@@ -268,6 +269,7 @@ def refit_and_evaluate(
         "final_fit_class_counts": final_class_counts,
         "source_metadata": source_metadata,
         **quality_metadata,
+        **coverage,
         "identity_standardization_assumption": (
             "Historical link prediction uses backward-standardized identities; "
             "identity observation time is not treated as historical event time."
@@ -374,18 +376,48 @@ def _validate_split_dates(dataset: TemporalDataset) -> None:
             )
 
 
-def _validate_observed_horizons(dataset: TemporalDataset) -> None:
-    period_quality = dataset.quality["periods"]
-    canonical_periods = {period.name: period for period in _CANONICAL_PERIODS}
-    for split in _DATE_VALIDATION_SPLITS:
-        observed_until = _parse_utc(
-            period_quality[split].get("observed_until"),
-            f"{split} observed_until",
+def _coverage_fields(record: Mapping) -> Row:
+    keys = ("observed_until", "label_horizon_status", *APPROVED_PROXY)
+    return {key: record[key] for key in keys if key in record}
+
+
+def _validate_observed_horizons(
+    dataset: TemporalDataset, ml_config: Mapping | None = None
+) -> None:
+    quality = dataset.quality
+    periods = quality["periods"]
+    assumed = any(
+        APPROVED_PROXY.keys() & record.keys()
+        for record in (quality, *(periods[name] for name in _PERIOD_ORDER))
+    )
+    if assumed:
+        validate_proxy((ml_config or {}).get("assumed_coverage"))
+        expected = dict(
+            APPROVED_PROXY, observed_until=None, label_horizon_status="INCOMPLETE_HORIZON"
         )
-        if observed_until < canonical_periods[split].label_end:
-            raise ValueError(
-                f"{split} observed_until does not reach the canonical label_end."
-            )
+        provenance = quality.get("identity_provenance")
+        if (
+            _coverage_fields(quality) != expected
+            or not isinstance(provenance, Mapping)
+            or "observed_until" not in provenance
+            or provenance["observed_until"] is not None
+            or APPROVED_PROXY.keys() & provenance.keys()
+        ):
+            raise ValueError("Inconsistent assumed coverage or identity_provenance.")
+    elif quality.get("label_horizon_status", "COMPLETE_HORIZON") != "COMPLETE_HORIZON":
+        raise ValueError("Incomplete provider horizon without assumed coverage.")
+
+    for period in _CANONICAL_PERIODS:
+        record = periods[period.name]
+        if assumed:
+            if _coverage_fields(record) != expected:
+                raise ValueError(f"{period.name}: inconsistent assumed coverage.")
+            effective_limit(period, None, APPROVED_PROXY)
+        else:
+            if record.get("label_horizon_status", "COMPLETE_HORIZON") != "COMPLETE_HORIZON":
+                raise ValueError(f"{period.name}: unverified horizon_status.")
+            observed = _parse_utc(record.get("observed_until"), f"{period.name} observed_until")
+            effective_limit(period, observed, None)
 
 
 def _model_card_quality_metadata(quality: Mapping[str, object]) -> Row:
@@ -396,6 +428,8 @@ def _model_card_quality_metadata(quality: Mapping[str, object]) -> Row:
     }
     missing = [key for key, value in values.items() if value is None]
     limitations = []
+    if quality.get("coverage_status") == "assumed":
+        limitations.append(LIMITATION)
     if missing:
         limitations.append(
             f"dataset.quality does not provide values for: {', '.join(missing)}."
@@ -441,6 +475,11 @@ def _model_card_quality_metadata(quality: Mapping[str, object]) -> Row:
             )
     return {
         **values,
+        **{
+            key: deepcopy(quality[key])
+            for key in ("status", "warnings", "coverage_warnings")
+            if key in quality
+        },
         "identity_provenance": provenance,
         "limitations": limitations,
     }
@@ -657,6 +696,7 @@ def _stable_model_id(
             split: model_card["source_metadata"][split]
             for split in ("train_a", "train_b", "validation")
         },
+        "coverage": _coverage_fields(model_card),
         "quality_metadata": {
             key: model_card[key]
             for key in (
