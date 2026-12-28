@@ -91,6 +91,28 @@ Sosyal analiz **H**, teknik risk **R12**, ML girdileri **F6** görünümüdür;
 üçü aynı kesime bağlı olsa da dönemleri aynı değildir. Formüller ve sözleşmeler:
 [docs/contracts.md](docs/contracts.md).
 
+## 2B ve 3B ağ önizlemesi
+
+İki doğrulanmış ağ HTML dosyanız hazırsa
+[önizleme şablonunu](src/devrescue/visuals/network_preview.html) tarayıcıda
+açıp `social_network.html` ve `technical_network.html` dosyalarını seçin.
+**Ağları HTML olarak kaydet** ile her iki ağı içeren tek bir yerel dosya üretin.
+
+Ham RxJava dosyaları `data/raw` altında ve sabit SHA referansı
+`../devrescue-data-share/sha-reference-v1` altında hazırsa proje kökünde
+aşağıdaki komutlarla birleşik HTML üretilebilir.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install pyvis==0.3.2
+.\.venv\Scripts\python.exe -X utf8 -m devrescue.visuals.interactive --preview
+Invoke-Item .\artifacts\rxjava-interactive\DevRescue_RxJava_Aglari.html
+```
+
+Sosyal ağda oklar yorum yapan geliştiriciden PR sahibine yönelir. Teknik ağın
+ayrıntı paneli, seçili geliştirici veya modülün katkılarını gösterir. Tarayıcı
+önizlemesi yerel ve çevrimdışı çalışır. Üretilen ağ dosyaları `artifacts/`
+altında saklanır.
+
 ## GitHub'a ilk yükleme
 
 [docs/github-baslangic.md](docs/github-baslangic.md) içindeki adımları uygulayın.
