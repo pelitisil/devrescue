@@ -10,7 +10,7 @@ from unittest import TestCase, skipUnless
 
 from contracts.types import GraphSnapshot, Metadata
 from devrescue.analysis.metrics import compute_metrics
-from devrescue.visuals.interactive import render_interactive_networks
+from devrescue.visuals.interactive import render_interactive_networks, render_network_preview
 from devrescue.visuals.networks import render_networks
 
 SNAPSHOT = GraphSnapshot(
@@ -82,4 +82,23 @@ class NetworkVisualTests(TestCase):
             self.assertEqual(
                 {(node["kind"], node["shape"]) for node in bipartite_nodes},
                 {("Geliştirici", "dot"), ("Modül", "square")},
+            )
+
+    @skipUnless(find_spec("pyvis"), "Etkileşimli HTML için PyVis gerekir.")
+    def test_combined_preview_keeps_both_graphs_and_real_edge_weights(self):
+        with TemporaryDirectory() as directory:
+            path = render_network_preview(SNAPSHOT, compute_metrics(SNAPSHOT), Path(directory))
+            html = path.read_text(encoding="utf-8")
+            marker = '<script type="application/json" id="embedded-graphs">'
+            graphs = json.loads(html.split(marker, 1)[1].split("</script>", 1)[0])
+            self.assertEqual(set(graphs), {"social", "technical"})
+            self.assertEqual(
+                [(edge["from"], edge["to"], edge["contributions"])
+                 for edge in graphs["social"]["edges"]],
+                [("dev:a", "dev:b", 2), ("dev:b", "dev:a", 3)],
+            )
+            self.assertEqual(graphs["technical"]["edges"][0]["contributions"], 4)
+            self.assertEqual(
+                {node["displayName"] for node in graphs["technical"]["nodes"]},
+                {"a", "b", "operators"},
             )

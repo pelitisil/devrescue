@@ -3,6 +3,7 @@
 import json
 from argparse import ArgumentParser
 from dataclasses import replace
+from importlib.resources import files
 from math import ceil, sqrt
 from pathlib import Path
 
@@ -15,7 +16,6 @@ from devrescue.visuals.networks import (
     TECHNICAL_CAPTION,
     _social_positions,
 )
-
 
 EDGE = "rgba(51, 65, 85, 0.28)"
 
@@ -558,7 +558,7 @@ def _write_page(network, path, title, description, stats, legend, *, technical=F
     path.write_text(page, encoding="utf-8")
 
 
-def _render_social(snapshot: GraphSnapshot, metrics: MetricsBundle, path: Path) -> None:
+def _social_network(snapshot: GraphSnapshot, metrics: MetricsBundle):
     ranks = {row["developer_id"]: row["pagerank"] for row in metrics.developer_metrics}
     groups = metrics.community_id
     max_rank = max(ranks.values(), default=0) or 1
@@ -585,19 +585,22 @@ def _render_social(snapshot: GraphSnapshot, metrics: MetricsBundle, path: Path) 
             contributions=weight, width=min(2.6, 0.75 + sqrt(weight) / 3), color=EDGE,
             smooth={"enabled": True, "type": "curvedCW", "roundness": 0.12},
         )
+    return network
 
+
+def _render_social(snapshot: GraphSnapshot, metrics: MetricsBundle, path: Path) -> None:
     _write_page(
-        network, path, "Sosyal etkileşim ağı",
+        _social_network(snapshot, metrics), path, "Sosyal etkileşim ağı",
         "Oklar yorum yapan geliştiriciden pull request sahibine gider.",
-        (("geliştirici", len(ranks)), ("yönlü bağlantı", len(snapshot.social_edges)),
-         ("Louvain topluluğu", len(set(groups.values())))),
+        (("geliştirici", len(snapshot.social_nodes)), ("yönlü bağlantı", len(snapshot.social_edges)),
+         ("Louvain topluluğu", len(set(metrics.community_id.values())))),
         '<span>Düğüm rengi: topluluk</span><span>Düğüm boyutu: PageRank</span>'
         '<span class="direction"><b class="legend-in" aria-hidden="true"></b> Gelen yorum</span>'
         '<span class="direction"><b class="legend-out" aria-hidden="true"></b> Giden yorum</span>',
     )
 
 
-def _render_technical(snapshot: GraphSnapshot, path: Path) -> None:
+def _technical_network(snapshot: GraphSnapshot):
     developers = {item: 0 for item in snapshot.technical_developers}
     modules = {item: 0 for item in snapshot.modules}
 
@@ -654,11 +657,14 @@ def _render_technical(snapshot: GraphSnapshot, path: Path) -> None:
             contributions=weight, width=min(4, 0.7 + sqrt(weight) / 3), color=EDGE,
             primary=module == strongest_by_developer[developer][1],
         )
+    return network
 
+
+def _render_technical(snapshot: GraphSnapshot, path: Path) -> None:
     _write_page(
-        network, path, "Teknik katkı ağı",
+        _technical_network(snapshot), path, "Teknik katkı ağı",
         "Bir geliştiricinin hangi modüllere katkı verdiğini incele.",
-        (("geliştirici", len(developers)), ("modül", len(modules)),
+        (("geliştirici", len(snapshot.technical_developers)), ("modül", len(snapshot.modules)),
          ("katkı bağlantısı", len(snapshot.technical_edges))),
         '<span><b class="legend-dot">●</b> Geliştirici</span>'
         '<span><b class="legend-square">■</b> Modül</span><span>Çizgi kalınlığı: katkı sayısı</span>',
@@ -682,6 +688,29 @@ def render_interactive_networks(
     )
 
 
+def render_network_preview(
+    snapshot: GraphSnapshot, metrics: MetricsBundle, output_dir: Path
+) -> Path:
+    """Sosyal ve teknik ağları tek, çevrimdışı 2B/3B HTML dosyasına yerleştir."""
+    template = files("devrescue.visuals").joinpath("network_preview.html").read_text(encoding="utf-8")
+    networks = {
+        "social": _social_network(snapshot, metrics),
+        "technical": _technical_network(snapshot),
+    }
+    graphs = {
+        name: {"nodes": network.nodes, "edges": network.edges}
+        for name, network in networks.items()
+    }
+    payload = json.dumps(graphs, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c")
+    marker = '<script type="application/json" id="embedded-graphs">'
+    if marker + "{}" not in template:
+        raise RuntimeError("Ağ önizleme şablonunun veri alanı bulunamadı.")
+    path = output_dir / "DevRescue_RxJava_Aglari.html"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    path.write_text(template.replace(marker + "{}", marker + payload, 1), encoding="utf-8")
+    return path
+
+
 def main() -> None:
     from devrescue.analysis.metrics import compute_metrics
     from devrescue.config import load_config
@@ -700,6 +729,11 @@ def main() -> None:
         "--social-only",
         action="store_true",
         help="Yalnızca sosyal ağın HTML dosyasını oluştur.",
+    )
+    outputs.add_argument(
+        "--preview",
+        action="store_true",
+        help="Sosyal ve teknik ağları tek bir koyu temalı 2B/3B HTML dosyasına yaz.",
     )
     args = parser.parse_args()
     config_path = Path("config/default.json")
@@ -737,6 +771,9 @@ def main() -> None:
     elif args.social_only:
         path = output / "social_network.html"
         _render_social(snapshot, compute_metrics(snapshot), path)
+        print(f"HTML oluşturuldu: {path}")
+    elif args.preview:
+        path = render_network_preview(snapshot, compute_metrics(snapshot), output)
         print(f"HTML oluşturuldu: {path}")
     else:
         visuals = render_interactive_networks(snapshot, compute_metrics(snapshot), output)

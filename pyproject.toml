@@ -32,6 +32,9 @@ packages = [
 ]
 package-dir = {"" = "src", "contracts" = "contracts"}
 
+[tool.setuptools.package-data]
+"devrescue.visuals" = ["network_preview.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"

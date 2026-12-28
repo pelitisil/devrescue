@@ -1,0 +1,997 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DevRescue — RxJava ağları</title>
+<style>
+:root {
+  color-scheme: dark;
+  --page: #070d18;
+  --surface: #101c2d;
+  --line: #273e55;
+  --ink: #edf5ff;
+  --muted: #a0b3c9;
+  --cyan: #60dded;
+  --gold: #f4be67;
+  --violet: #b49aff;
+}
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: var(--page); font: 14px/1.5 "Segoe UI",system-ui,sans-serif; }
+button,input { font: inherit; }
+button { background: #101f32; border: 1px solid var(--line); color: var(--ink); border-radius: 7px; cursor: pointer; }
+button:hover { border-color: #5695aa; background: #162e43; }
+button:disabled { opacity: 0.58; cursor: default; }
+button[aria-pressed="true"], [role="tab"][aria-selected="true"] { color: #bdf5ff; border-color: #3d859c; background: #123248; }
+button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+[hidden] { display: none !important; }
+.app { width: min(1580px,100%); margin: auto; padding: 0 clamp(14px,3vw,38px) 22px; }
+.mast { display:flex; gap:14px; align-items:center; justify-content:space-between; flex-wrap:wrap; min-height:62px; border-bottom:1px solid var(--line); }
+.brand { font-size:16px; font-weight:750; letter-spacing:-.02em; }
+.brand span { color:var(--cyan); }
+.actions { display:flex; gap:7px; align-items:center; }
+.actions button, .picker-button { padding:7px 12px; }
+.picker-button { color:#06141e; border-color:var(--cyan); background:var(--cyan); font-weight:700; }
+.picker-button:hover { background:#a1f1fa; color:#06141e; }
+.intro { display:flex; align-items:end; justify-content:space-between; gap:16px; flex-wrap:wrap; padding:16px 0 14px; }
+h1 { margin:0 0 4px; font-size:clamp(22px,3.2vw,34px); letter-spacing:-.045em; line-height:1.15; }
+#context { margin:0; color:var(--muted); }
+.tabs { display:flex; gap:5px; margin-top:12px; }
+.tabs button { padding:6px 14px; }
+.stats { display:flex; flex-wrap:wrap; gap:7px; padding:0; margin:0; }
+.stats div { display:flex; gap:7px; align-items:baseline; padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:#0c192a; }
+.stats dt { color:var(--muted); order:1; }
+.stats dd { margin:0; color:var(--ink); font-size:17px; font-weight:750; font-variant-numeric:tabular-nums; }
+.layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(245px,305px); gap:12px; align-items:start; }
+.chart, .detail { min-width:0; border:1px solid var(--line); border-radius:13px; overflow:hidden; background:var(--surface); }
+.toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:7px; padding:9px; border-bottom:1px solid var(--line); background:#0e1b2c; }
+.toolbar button { padding:5px 10px; white-space:nowrap; }
+.toolbar .toggle { margin:0 3px; display:flex; align-items:center; gap:5px; color:var(--muted); white-space:nowrap; }
+.toggle input { accent-color:var(--cyan); }
+.camera-buttons { display:flex; gap:4px; }
+.search { position:relative; flex:1 1 190px; min-width:min(190px,100%); }
+.search input { width:100%; padding:6px 9px; border:1px solid var(--line); background:#091524; color:var(--ink); border-radius:7px; }
+.search input::placeholder { color:var(--muted); }
+.results { position:absolute; z-index:6; right:0; left:0; top:100%; margin:4px 0 0; list-style:none; padding:4px; border:1px solid var(--line); border-radius:7px; background:#13263a; max-height:245px; overflow:auto; }
+.results button { width:100%; border:0; background:transparent; text-align:left; overflow-wrap:anywhere; }
+.results button:hover { background:#234359; }
+.viewport { position:relative; height:clamp(410px,calc(100vh - 284px),740px); isolation:isolate; background:radial-gradient(ellipse at 54% 38%,#11243a 0%,#0a1526 58%,#080f1d 100%); }
+canvas { display:block; width:100%; height:100%; touch-action:none; cursor:grab; }
+canvas.dragging { cursor:grabbing; }
+.tooltip { position:absolute; z-index:2; pointer-events:none; min-width:100px; padding:8px 10px; border:1px solid #466781; border-radius:8px; background:#081322f5; box-shadow:0 6px 18px #0009; max-width:275px; white-space:pre-line; overflow-wrap:anywhere; }
+.legend { display:flex; flex-wrap:wrap; align-items:center; gap:7px 15px; min-height:40px; padding:7px 11px; border-top:1px solid var(--line); color:var(--muted); font-size:12px; }
+.legend span { display:inline-flex; align-items:center; gap:5px; }
+.swatch { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--swatch); }
+.swatch.module { border-radius:2px; }
+.swatch.edge { height:3px; border-radius:2px; width:14px; }
+.detail { padding:13px; background:linear-gradient(180deg,#122135,#0d1929); }
+.detail h2 { margin:0 0 5px; font-size:19px; line-height:1.3; overflow-wrap:anywhere; }
+.detail p { margin:0 0 10px; color:var(--muted); }
+.detail .node-kind { display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); font-weight:650; }
+.detail h3 { margin:12px 0 4px; font-size:13px; }
+.detail ul { list-style:none; padding:0; margin:0; max-height:clamp(185px,49vh,535px); overflow:auto; }
+.detail li { border-bottom:1px solid #253951; }
+.detail li button { display:flex; justify-content:space-between; gap:8px; border:0; width:100%; text-align:left; padding:7px 4px; background:transparent; }
+.detail li button:hover { background:#19314a; }
+.detail li span { overflow-wrap:anywhere; }
+.detail li strong { flex:none; color:#c0d9ec; font-size:12px; font-weight:650; font-variant-numeric:tabular-nums; }
+.detail .count { display:flex; flex-wrap:wrap; gap:4px 11px; font-size:12px; margin:2px 0 8px; }
+.empty { margin:clamp(36px,12vh,116px) auto 0; max-width:620px; border:1px solid var(--line); border-radius:15px; padding:clamp(18px,4vw,32px); background:#101e30; }
+.empty h1 { margin:0 0 7px; }
+.empty p { color:var(--muted); margin:8px 0 12px; }
+.empty code { color:#d2e2f4; overflow-wrap:anywhere; }
+#status { color:var(--muted); padding:8px 0 0; min-height:26px; }
+#status.error { color:#ffb3ae; }
+@media (max-width:940px) { .layout { grid-template-columns:1fr; } .detail ul { max-height:260px; } }
+@media (max-width:540px) { .viewport { height:415px; } .search { flex-basis:100%; } }
+</style>
+</head>
+<body>
+<main class="app">
+  <header class="mast">
+    <div class="brand">DevRescue <span>/ RxJava</span></div>
+    <div class="actions" id="work-actions" hidden>
+      <button type="button" id="open-files">Dosya seç</button>
+      <button type="button" id="save-page">Ağları HTML olarak kaydet</button>
+    </div>
+  </header>
+  <input type="file" id="files" accept=".html,.htm,text/html" multiple hidden>
+  <section class="empty" id="empty">
+    <h1>RxJava ağlarını aç</h1>
+    <p>Sosyal ve teknik ağ için ürettiğin HTML dosyalarını seç. Dosyalar tarayıcıda okunur.</p>
+    <p><code>social_network.html</code> ve <code>technical_network.html</code></p>
+    <button type="button" id="first-open" class="picker-button">Ağ dosyalarını seç</button>
+  </section>
+  <section id="workspace" hidden>
+    <header class="intro">
+      <div>
+        <h1 id="heading"></h1>
+        <p id="context"></p>
+        <div class="tabs" role="tablist" aria-label="Ağ görünümü">
+          <button type="button" role="tab" id="social" aria-selected="true">Sosyal ağ</button>
+          <button type="button" role="tab" id="technical" aria-selected="false">Teknik ağ</button>
+        </div>
+      </div>
+      <dl id="stats" class="stats"></dl>
+    </header>
+    <div class="layout">
+      <section class="chart" aria-label="Etkileşimli ağ grafiği">
+        <div class="toolbar">
+          <div class="camera-buttons" aria-label="Görünüm türü">
+            <button type="button" id="flat" aria-pressed="true">2B</button>
+            <button type="button" id="depth" aria-pressed="false">3B</button>
+          </div>
+          <div class="camera-buttons">
+            <button type="button" id="zoom-out" aria-label="Uzaklaştır">−</button>
+            <button type="button" id="zoom-in" aria-label="Yakınlaştır">+</button>
+            <button type="button" id="fit">Sığdır</button>
+          </div>
+          <label class="toggle"><input type="checkbox" id="show-edges"> Tüm bağlantılar</label>
+          <button type="button" id="clear-selection" hidden>Seçimi kaldır</button>
+          <div class="search">
+            <input type="search" id="search" aria-label="Düğüm ara" autocomplete="off">
+            <ul id="search-results" class="results" hidden></ul>
+          </div>
+        </div>
+        <div class="viewport" id="viewport">
+          <canvas id="graph" aria-label="Düğümleri sürükleyebilir, grafiği yakınlaştırabilirsin"></canvas>
+          <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+        </div>
+        <div id="legend" class="legend"></div>
+      </section>
+      <aside id="detail" class="detail" aria-label="Düğüm ve bağlantı ayrıntıları"></aside>
+    </div>
+  </section>
+  <div id="status" role="status" aria-live="polite"></div>
+</main>
+<script type="application/json" id="embedded-graphs">{}</script>
+<script>
+"use strict";
+
+const ui = id => document.getElementById(id);
+const plot = ui("graph");
+const ctx = plot.getContext("2d");
+const palette = ["#54d9ef", "#ffbc68", "#b498ff", "#65e3a6", "#ff8bae", "#96a9ff"];
+const formatter = new Intl.NumberFormat("tr-TR");
+const number = value => formatter.format(value);
+const angleStep = Math.PI * (3 - Math.sqrt(5));
+const state = {
+    type: "social", mode: "3d", yaw: -0.12, pitch: 0.12, zoom: 1, panX: 0, panY: 0,
+    scale: 1, w: 0, h: 0, boards: {}, selection: {}, all: {social: true, technical: false},
+    projected: [], curves: [], drag: null, frame: 0, hoverEdge: null,
+};
+
+function message(text, error = false) {
+    ui("status").textContent = text;
+    ui("status").classList.toggle("error", error);
+}
+
+function readArray(source, variable) {
+    const prefix = new RegExp("\\b" + variable + "\\s*=\\s*new\\s+vis\\.DataSet\\(\\s*(?=\\[)");
+    const match = prefix.exec(source);
+    if (!match) throw new Error("Dosyada ağ verisi bulunamadı.");
+    const start = match.index + match[0].length;
+    let level = 0;
+    let quoted = false;
+    let escaped = false;
+    for (let i = start; i < source.length; i++) {
+        const char = source[i];
+        if (quoted) {
+            if (escaped) escaped = false;
+            else if (char === "\\") escaped = true;
+            else if (char === '"') quoted = false;
+        } else if (char === '"') quoted = true;
+        else if (char === "[") level++;
+        else if (char === "]" && --level === 0) return JSON.parse(source.slice(start, i + 1));
+    }
+    throw new Error("Ağ verisi tamamlanmamış.");
+}
+
+function parseFile(source, filename) {
+    const nodes = readArray(source, "nodes");
+    const edges = readArray(source, "edges");
+    const marker = source.match(/<body\b[^>]*\bdata-graph=["'](social|technical)["']/i);
+    const type = marker?.[1].toLowerCase() ||
+        (/technical/i.test(filename) || nodes.some(node => node.kind === "Modül" ||
+            String(node.id).startsWith("Modül:")) ? "technical" : "social");
+    return makeBoard(type, {nodes, edges});
+}
+
+function makeBoard(type, data) {
+    if (!["social", "technical"].includes(type) || !Array.isArray(data.nodes) ||
+        !Array.isArray(data.edges)) {
+        throw new Error("Ağda kullanılabilir düğüm verisi bulunamadı.");
+    }
+    const social = type === "social";
+    const nodes = data.nodes.map(raw => {
+        const id = String(raw.id);
+        const fallback = raw.label?.trim() || id.replace(/^(Geliştirici:|Modül:)?(dev:|module:)?/, "");
+        const module = !social && (raw.kind === "Modül" || raw.kind === "module" ||
+            id.startsWith("Modül:") || id.startsWith("module:") || raw.shape === "square");
+        return {
+            id, name: String(raw.displayName || raw.name || fallback), module,
+            kind: module ? "Modül" : "Geliştirici",
+            group: Number(raw.community ?? raw.group ?? 1) || 1,
+            rank: Math.max(0, Number(raw.pagerank ?? raw.rank) || 0),
+            x: Number(raw.x) || 0, y: Number(raw.y) || 0,
+        };
+    });
+    const byId = new Map(nodes.map(node => [node.id, node]));
+    if (byId.size !== nodes.length) throw new Error("Aynı düğüm kimliği birden çok kez bulunuyor.");
+    const links = new Map(nodes.map(node => [node.id, []]));
+    const edges = data.edges.map((raw, index) => {
+        const from = byId.get(String(raw.from));
+        const to = byId.get(String(raw.to));
+        const titleWeight = typeof raw.title === "string"
+            ? raw.title.match(/(?:katkı:\s*|yorum sayısı:\s*)(\d+)|(\d+)\s+(?:yorum|commit)/i)
+            : null;
+        const weight = Number(raw.contributions ?? raw.weight ?? raw.value ?? titleWeight?.[1] ?? titleWeight?.[2]);
+        if (!from || !to || !Number.isFinite(weight) || weight <= 0) {
+            throw new Error("Bir bağlantının uçları veya ağırlığı eksik. Güncel ağ HTML dosyasını seç.");
+        }
+        if (!social && from.module === to.module) {
+            throw new Error("Teknik ağda bir bağlantı geliştirici ile modül arasında olmalı.");
+        }
+        const edge = {id: index, from, to, weight, primary: false, reciprocal: false};
+        links.get(from.id).push(edge);
+        if (from !== to) links.get(to.id).push(edge);
+        return edge;
+    });
+    const direction = new Map();
+    for (const edge of edges) {
+        if (!direction.has(edge.from.id)) direction.set(edge.from.id, new Set());
+        direction.get(edge.from.id).add(edge.to.id);
+    }
+    for (const edge of edges) {
+        edge.reciprocal = social && direction.get(edge.to.id)?.has(edge.from.id);
+    }
+    if (!social) {
+        for (const node of nodes.filter(node => !node.module)) {
+            const strongest = links.get(node.id).reduce(
+                (best, edge) => !best || edge.weight > best.weight ? edge : best, null
+            );
+            if (strongest) strongest.primary = true;
+        }
+    }
+    const groups = [...new Set(nodes.map(node => node.group))].sort((a, b) => a - b);
+    const maxRank = Math.max(0.00001, ...nodes.map(node => node.rank));
+    const maxStrength = Math.max(1, ...nodes.map(node => totalWeight(links.get(node.id))));
+    for (const node of nodes) {
+        node.color = social ? palette[groups.indexOf(node.group) % palette.length] :
+            node.module ? "#ffc572" : "#55dbed";
+        node.importance = social ? node.rank / maxRank : totalWeight(links.get(node.id)) / maxStrength;
+    }
+    assignPositions(nodes, groups, social);
+    return {type, nodes, edges, links, byId, groups};
+}
+
+function totalWeight(edges) {
+    return edges.reduce((sum, edge) => sum + edge.weight, 0);
+}
+
+function adopt(boards) {
+    Object.assign(state.boards, boards);
+    for (const type of Object.keys(boards)) {
+        state.selection[type] = type === "technical"
+            ? boards[type].nodes.filter(node => node.module).sort(
+                (a, b) => boards[type].links.get(b.id).length - boards[type].links.get(a.id).length
+                    || a.name.localeCompare(b.name, "tr")
+            )[0]?.id
+            : null;
+    }
+    ui("empty").hidden = true;
+    ui("workspace").hidden = false;
+    ui("work-actions").hidden = false;
+    ui("save-page").disabled = !(state.boards.social && state.boards.technical);
+    ui("save-page").title = ui("save-page").disabled ? "Kaydetmek için her iki ağı ekle." : "";
+    changeBoard(state.boards[state.type] ? state.type : Object.keys(state.boards)[0]);
+}
+
+async function importFiles(files) {
+    if (!files.length) return;
+    const boards = {};
+    const errors = [];
+    for (const file of files) {
+        try {
+            const board = parseFile(await file.text(), file.name);
+            boards[board.type] = board;
+        } catch (error) {
+            errors.push(file.name + " — " + error.message);
+        }
+    }
+    if (Object.keys(boards).length) adopt(boards);
+    message(errors.length ? errors.join(" ") : Object.keys(state.boards).length < 2
+        ? "Diğer ağı eklemek için Dosya seç düğmesini kullan." : "", errors.length > 0);
+}
+
+function savePage() {
+    const data = {};
+    for (const [type, board] of Object.entries(state.boards)) {
+        data[type] = {
+            nodes: board.nodes.map(({id, name, kind, group, rank, x, y}) =>
+                ({id, name, kind, group, rank, x, y})),
+            edges: board.edges.map(edge =>
+                ({from: edge.from.id, to: edge.to.id, weight: edge.weight})),
+        };
+    }
+    const clone = document.documentElement.cloneNode(true);
+    clone.querySelector("#embedded-graphs").textContent =
+        JSON.stringify(data).replace(/</g, "\\u003c");
+    clone.querySelector("#tooltip").hidden = true;
+    clone.querySelector("#search-results").replaceChildren();
+    const url = URL.createObjectURL(new Blob(["<!doctype html>\n", clone.outerHTML], {type: "text/html"}));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "DevRescue_RxJava_Aglari.html";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function technicalPlane(side, column, y) {
+    return {x: side * 0.72 + column * 0.68, y, z: 0.14 + side * column * 0.69};
+}
+
+function assignPositions(nodes, groups, social) {
+    if (!social) {
+        for (const module of [false, true]) {
+            const ordered = nodes.filter(node => node.module === module)
+                .sort((a, b) => a.y - b.y || a.x - b.x || a.name.localeCompare(b.name, "tr"));
+            const columns = Math.max(1, Math.min(7, Math.ceil(Math.sqrt(ordered.length / 1.65))));
+            const rows = Math.ceil(ordered.length / columns);
+            const side = module ? 1 : -1;
+            ordered.forEach((node, index) => {
+                const y = (Math.floor(index / columns) - (rows - 1) / 2) * 1.17 / Math.max(1, rows - 1);
+                const column = (index % columns - (columns - 1) / 2) / Math.max(1, columns - 1);
+                node.flat = {x: side * 0.68 + column * 0.45, y, z: 0};
+                node.depth = technicalPlane(side, column, y);
+            });
+        }
+        return;
+    }
+
+    const origin = {x: 0, y: 0};
+    for (const node of nodes) {
+        origin.x += node.x / nodes.length;
+        origin.y += node.y / nodes.length;
+    }
+    const radius = Math.max(1, ...nodes.map(node => Math.hypot(node.x - origin.x, node.y - origin.y)));
+    const communities = groups.map(group => nodes.filter(node => node.group === group))
+        .sort((a, b) => b.length - a.length);
+    const anchors = [
+        [-0.29, 0.04, 0.1], [0.69, -0.25, -0.06], [0.58, 0.46, 0.13], [-0.86, -0.42, -0.31],
+    ];
+    for (let g = 0; g < communities.length; g++) {
+        const group = communities[g].sort((a, b) => b.rank - a.rank || a.id.localeCompare(b.id));
+        const [cx, cy, cz] = communities.length === 1 ? [0, 0, 0] :
+            anchors[g] || [0.85 * Math.cos(g * angleStep), 0.68 * Math.sin(g * angleStep), -0.56];
+        const spread = communities.length === 1 ? 0.95 :
+            Math.max(0.11, 0.61 * Math.sqrt(group.length / communities[0].length));
+        for (let i = 0; i < group.length; i++) {
+            const node = group[i];
+            const t = i * angleStep + g * 0.91;
+            const r = spread * Math.sqrt(i / Math.max(1, group.length - 1));
+            const originalX = (node.x - origin.x) / radius;
+            const originalY = (node.y - origin.y) / radius;
+            node.flat = radius > 1
+                ? {x: originalX * 1.15, y: originalY, z: 0}
+                : {x: cx + r * Math.cos(t), y: cy + r * Math.sin(t) * 0.8, z: 0};
+            node.depth = {
+                x: cx + r * Math.cos(t) + originalX * Math.min(r, 0.11),
+                y: cy + r * Math.sin(t) * 0.83 + originalY * Math.min(r, 0.09),
+                z: cz + Math.sin(t * 1.625) * r * 0.64,
+            };
+        }
+    }
+}
+
+function camera(p) {
+    if (state.mode === "2d") return {x: p.x, y: p.y, z: 0, lens: 1};
+    const cy = Math.cos(state.yaw), sy = Math.sin(state.yaw);
+    const cp = Math.cos(state.pitch), sp = Math.sin(state.pitch);
+    const px = p.x * cy + p.z * sy;
+    const pz = -p.x * sy + p.z * cy;
+    const y = p.y * cp - pz * sp;
+    const z = p.y * sp + pz * cp;
+    return {x: px, y, z, lens: 4.2 / Math.max(1.7, 4.2 - z)};
+}
+
+function screen(p) {
+    const q = camera(p);
+    const scale = state.scale * state.zoom * q.lens;
+    return {x: state.w / 2 + state.panX + q.x * scale,
+        y: state.h / 2 + state.panY + q.y * scale, z: q.z, scale};
+}
+
+const board = () => state.boards[state.type];
+const position = node => state.mode === "3d" ? node.depth : node.flat;
+
+function fit() {
+    if (!board() || !state.w || !state.h) return;
+    if (!board().nodes.length) {
+        state.scale = 1;
+        state.panX = state.panY = 0;
+        schedule();
+        return;
+    }
+    const points = board().nodes.map(node => camera(position(node)));
+    const xs = points.map(p => p.x * p.lens);
+    const ys = points.map(p => p.y * p.lens);
+    const left = Math.min(...xs), right = Math.max(...xs);
+    const top = Math.min(...ys), bottom = Math.max(...ys);
+    state.scale = Math.min((state.w - 64) / Math.max(1.05, right - left),
+        (state.h - 72) / Math.max(0.75, bottom - top));
+    state.zoom = 1;
+    state.panX = -(left + right) * state.scale / 2;
+    state.panY = -(top + bottom) * state.scale / 2;
+    schedule();
+}
+
+function resize() {
+    const rect = plot.getBoundingClientRect();
+    if (!rect.width || !rect.height || (state.w === rect.width && state.h === rect.height)) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    state.w = rect.width;
+    state.h = rect.height;
+    plot.width = Math.round(rect.width * dpr);
+    plot.height = Math.round(rect.height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    fit();
+}
+
+function schedule() {
+    if (state.frame) return;
+    state.frame = requestAnimationFrame(() => { state.frame = 0; draw(); });
+}
+
+function line(start, end, color, width = 1, opacity = 1) {
+    ctx.globalAlpha = opacity;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(start.x, start.y);
+    ctx.lineTo(end.x, end.y);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+}
+
+function drawSpace() {
+    if (state.mode !== "3d") return;
+    for (let step = -8; step <= 8; step++) {
+        const offset = step / 5;
+        line(screen({x: offset, y: 0.77, z: -1.35}), screen({x: offset, y: 0.77, z: 1.42}),
+            "#436283", 0.7, 0.20);
+        line(screen({x: -1.55, y: 0.77, z: offset}), screen({x: 1.55, y: 0.77, z: offset}),
+            "#436283", 0.7, 0.18);
+    }
+    if (state.type !== "technical") return;
+    for (const side of [-1, 1]) {
+        const corners = [[-0.56, -0.65], [0.56, -0.65], [0.56, 0.66], [-0.56, 0.66]]
+            .map(([column, y]) => screen(technicalPlane(side, column, y)));
+        const gradient = ctx.createLinearGradient(0, 0, 0, state.h);
+        gradient.addColorStop(0, side < 0 ? "#23648b55" : "#8058274a");
+        gradient.addColorStop(1, "#08162a00");
+        ctx.fillStyle = gradient;
+        ctx.strokeStyle = side < 0 ? "#429ab244" : "#c58c4b44";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        corners.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+    }
+}
+
+function curveAt(curve, t) {
+    const v = 1 - t;
+    return {x: v*v*curve.start.x + 2*v*t*curve.mid.x + t*t*curve.end.x,
+        y: v*v*curve.start.y + 2*v*t*curve.mid.y + t*t*curve.end.y};
+}
+
+function makeCurve(edge, from, to) {
+    const dx = to.x - from.x, dy = to.y - from.y, distance = Math.hypot(dx, dy);
+    if (distance < 1) return null;
+    const margin = Math.max(0, (distance - 2) / 2);
+    const rx = dx / distance, ry = dy / distance;
+    const padFrom = Math.min(from.r + 1, margin);
+    const padTo = Math.min(to.r + 2, margin);
+    const bend = Math.min(edge.reciprocal ? 43 : 27, distance * (edge.reciprocal ? 0.24 : 0.105));
+    return {
+        edge, start: {x: from.x + padFrom * rx, y: from.y + padFrom * ry},
+        end: {x: to.x - padTo * rx, y: to.y - padTo * ry},
+        mid: {x: (from.x + to.x) / 2 - ry * bend, y: (from.y + to.y) / 2 + rx * bend},
+    };
+}
+
+function drawCurve(curve, alpha, color, width, emphasis) {
+    const {start, end, mid} = curve;
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    if (emphasis) { ctx.shadowColor = color; ctx.shadowBlur = 5; }
+    ctx.beginPath();
+    ctx.moveTo(start.x, start.y);
+    ctx.quadraticCurveTo(mid.x, mid.y, end.x, end.y);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    if (state.type === "social") {
+        const direction = Math.atan2(end.y - mid.y, end.x - mid.x);
+        const size = Math.min(emphasis ? 7.5 : 5, Math.hypot(end.x - start.x, end.y - start.y) / 2.2);
+        ctx.globalAlpha = Math.min(1, alpha * 1.5);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(end.x, end.y);
+        ctx.lineTo(end.x - size * Math.cos(direction - 0.43), end.y - size * Math.sin(direction - 0.43));
+        ctx.lineTo(end.x - size * Math.cos(direction + 0.43), end.y - size * Math.sin(direction + 0.43));
+        ctx.closePath();
+        ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+}
+
+function drawNode(p, active, muted) {
+    const {x, y, r, node} = p;
+    ctx.globalAlpha = muted ? 0.35 : 1;
+    if (active || node.importance > 0.52) {
+        ctx.shadowColor = node.color;
+        ctx.shadowBlur = active ? 19 : 11;
+    }
+    if (node.module && state.mode === "3d") {
+        const d = r * 0.88, s = r * 0.55;
+        ctx.beginPath();
+        ctx.moveTo(x, y - r); ctx.lineTo(x + d, y - s);
+        ctx.lineTo(x, y); ctx.lineTo(x - d, y - s); ctx.closePath();
+        ctx.fillStyle = "#ffe1a3"; ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(x - d, y - s); ctx.lineTo(x, y);
+        ctx.lineTo(x, y + r); ctx.lineTo(x - d, y + r - s); ctx.closePath();
+        ctx.fillStyle = "#cb7f31"; ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(x, y); ctx.lineTo(x + d, y - s);
+        ctx.lineTo(x + d, y + r - s); ctx.lineTo(x, y + r); ctx.closePath();
+        ctx.fillStyle = node.color; ctx.fill();
+    } else {
+        const shade = state.mode === "3d" ? ctx.createRadialGradient(
+            x - r * 0.34, y - r * 0.38, r * 0.04, x, y, r
+        ) : null;
+        if (shade) {
+            shade.addColorStop(0, "#effcff");
+            shade.addColorStop(0.35, node.color);
+            shade.addColorStop(1, node.color + "a0");
+        }
+        ctx.fillStyle = shade || node.color;
+        ctx.beginPath();
+        if (node.module) ctx.roundRect(x - r, y - r, r * 2, r * 2, Math.min(2.5, r));
+        else ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+    if (active) {
+        ctx.globalAlpha = 0.9;
+        ctx.strokeStyle = node.color;
+        ctx.lineWidth = 1.35;
+        ctx.beginPath();
+        ctx.arc(x, y, r + 4.5, 0, Math.PI * 2);
+        ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+}
+
+function drawName(item) {
+    const title = item.node.name.length > 26 ? item.node.name.slice(0, 24) + "…" : item.node.name;
+    ctx.font = '600 12px "Segoe UI", sans-serif';
+    ctx.textBaseline = "middle";
+    const w = ctx.measureText(title).width + 12;
+    let x = item.x + item.r + 6;
+    if (x + w > state.w - 4) x = item.x - item.r - w - 6;
+    ctx.fillStyle = "#081522ee";
+    ctx.beginPath();
+    ctx.roundRect(x, item.y - 9, w, 18, 4);
+    ctx.fill();
+    ctx.fillStyle = "#eff7ff";
+    ctx.fillText(title, x + 6, item.y);
+}
+
+function draw() {
+    if (!board()) return;
+    const data = board(), selected = state.selection[state.type];
+    const social = state.type === "social";
+    const activeEdges = selected ? new Set(data.links.get(selected)) : new Set();
+    const neighbors = new Set();
+    for (const edge of activeEdges) { neighbors.add(edge.from.id); neighbors.add(edge.to.id); }
+    const projected = data.nodes.map(node => {
+        const p = screen(position(node));
+        const sizeFactor = Math.max(0.5, Math.min(1, Math.sqrt(state.w / 850)));
+        const base = (3.25 + Math.sqrt(node.importance) * (social ? 12.7 : 8.0)) * sizeFactor;
+        const lens = state.mode === "3d" ? camera(position(node)).lens : 1;
+        return {...p, node, r: Math.max(2.4, Math.min(31, base * lens * Math.sqrt(state.zoom)))};
+    }).sort((a, b) => a.z - b.z);
+    const points = new Map(projected.map(p => [p.node.id, p]));
+    ctx.clearRect(0, 0, state.w, state.h);
+    if (!projected.length) {
+        state.projected = [];
+        state.curves = [];
+        return;
+    }
+    drawSpace();
+
+    const normal = [], highlighted = [];
+    for (const edge of data.edges) {
+        const active = activeEdges.has(edge);
+        const hovered = edge.id === state.hoverEdge;
+        if (!active && !state.all[state.type] && (selected || social || !edge.primary)) continue;
+        const curve = makeCurve(edge, points.get(edge.from.id), points.get(edge.to.id));
+        if (!curve) continue;
+        (active || hovered ? highlighted : normal).push(curve);
+    }
+    for (const curve of normal) {
+        const {edge} = curve;
+        const alpha = selected ? 0.13 : social ? (
+            edge.from.group === edge.to.group ? 0.38 : 0.20
+        ) : state.all.technical ? 0.18 : 0.34;
+        const color = social ? edge.from.color : "#6198b8";
+        drawCurve(curve, alpha, color, Math.min(1.9, 0.60 + 0.18 * Math.sqrt(edge.weight)), false);
+    }
+    for (const curve of highlighted) {
+        const {edge} = curve;
+        const color = social ? (selected ? edge.to.id === selected ? "#64e8ec" : "#b7a0ff" :
+            edge.from.color) : "#ffc874";
+        drawCurve(curve, social ? 0.88 : 0.79, color,
+            Math.min(3.2, 0.95 + Math.sqrt(edge.weight) * 0.31), true);
+    }
+    for (const p of projected) {
+        drawNode(p, p.node.id === selected, Boolean(selected && !neighbors.has(p.node.id) &&
+            p.node.id !== selected));
+    }
+    const labels = selected ? projected.filter(p => p.node.id === selected) : [];
+    if (!selected && social && state.w >= 620) {
+        const hubs = new Set();
+        for (const p of [...projected].sort((a, b) => b.node.rank - a.node.rank)) {
+            if (p.r >= 8 && !hubs.has(p.node.group) && labels.length < 4) {
+                hubs.add(p.node.group);
+                labels.push(p);
+            }
+        }
+    }
+    for (const p of labels) drawName(p);
+    state.projected = projected;
+    state.curves = [...normal, ...highlighted];
+}
+
+function stat(label, value) {
+    const div = document.createElement("div");
+    const dt = document.createElement("dt"), dd = document.createElement("dd");
+    dt.textContent = label;
+    dd.textContent = number(value);
+    div.append(dt, dd);
+    return div;
+}
+
+function legendItem(text, color, shape = "") {
+    const span = document.createElement("span"), dot = document.createElement("i");
+    if (color) {
+        dot.className = "swatch " + shape;
+        dot.style.setProperty("--swatch", color);
+        span.append(dot);
+    }
+    span.append(text);
+    return span;
+}
+
+function changeBoard(type) {
+    if (!state.boards[type]) return;
+    state.type = type;
+    const social = type === "social", data = board();
+    ui("heading").textContent = social ? "Sosyal etkileşim ağı" : "Teknik katkı ağı";
+    ui("context").textContent = social ? "Oklar yorum yapan geliştiriciden PR sahibine gider."
+        : "Çizgi kalınlığı geliştiricinin modüldeki katkı sayısını gösterir.";
+    ui("social").disabled = !state.boards.social;
+    ui("technical").disabled = !state.boards.technical;
+    ui("social").setAttribute("aria-selected", String(social));
+    ui("technical").setAttribute("aria-selected", String(!social));
+    ui("show-edges").checked = state.all[type];
+    const modules = data.nodes.filter(node => node.module).length;
+    ui("stats").replaceChildren(...(social ? [stat("geliştirici", data.nodes.length),
+        stat("yönlü bağlantı", data.edges.length), stat("topluluk", data.groups.length)] :
+        [stat("geliştirici", data.nodes.length - modules), stat("modül", modules),
+         stat("katkı bağlantısı", data.edges.length)]));
+    ui("search").placeholder = social ? "Geliştirici ara" : "Geliştirici veya modül ara";
+    ui("search").value = "";
+    ui("search-results").hidden = true;
+    hideTooltip();
+    refreshDetail();
+    resetView();
+    resize();
+}
+
+function refreshDetail() {
+    const data = board(), social = state.type === "social";
+    const id = state.selection[state.type], node = data.byId.get(id);
+    ui("clear-selection").hidden = !node;
+    const legend = social ? data.groups.map((group, i) =>
+        legendItem("Topluluk " + group, palette[i % palette.length])
+    ) : [legendItem("Geliştirici", "#55dbed"), legendItem("Modül", "#ffc572", "module")];
+    if (social && node) legend.push(legendItem("Gelen yorum", "#64e8ec", "edge"),
+        legendItem("Giden yorum", "#b7a0ff", "edge"));
+    ui("legend").replaceChildren(...legend);
+
+    const detail = ui("detail");
+    const title = document.createElement("h2");
+    const summary = document.createElement("p");
+    if (!data.nodes.length) {
+        title.textContent = "Ağ boş";
+        detail.replaceChildren(title);
+        return;
+    }
+    title.textContent = node ? node.name : "Ağın tamamı";
+    if (!node) {
+        summary.textContent = social
+            ? "Bir geliştiriciyi seçerek gelen ve giden yorum bağlantılarını incele."
+            : "Bir geliştiriciyi veya modülü seçerek katkı bağlantılarını incele.";
+        detail.replaceChildren(title, summary);
+        return;
+    }
+    const edges = data.links.get(id);
+    summary.textContent = social ? "Topluluk " + node.group + " · PageRank " +
+        node.rank.toLocaleString("tr-TR", {maximumFractionDigits: 4})
+        : node.kind + " · " + number(edges.length) + " bağlantı";
+    const counts = document.createElement("p");
+    counts.className = "count";
+    if (social) {
+        const incoming = totalWeight(edges.filter(edge => edge.to.id === id));
+        const outgoing = totalWeight(edges.filter(edge => edge.from.id === id));
+        counts.textContent = "Gelen " + number(incoming) + " yorum · Giden " + number(outgoing) + " yorum";
+    } else counts.textContent = number(totalWeight(edges)) + (node.module
+        ? " commit katkısı" : " commit–modül katkısı");
+    const label = document.createElement("h3");
+    label.textContent = social ? "Bağlantılı geliştiriciler" : node.module ? "Katkı veren geliştiriciler" : "Katkı verilen modüller";
+    const neighbors = new Map();
+    for (const edge of edges) {
+        const outgoing = edge.from.id === id;
+        const other = outgoing ? edge.to : edge.from;
+        const item = neighbors.get(other.id) || {node: other, incoming: 0, outgoing: 0};
+        item[outgoing ? "outgoing" : "incoming"] += edge.weight;
+        neighbors.set(other.id, item);
+    }
+    const items = [...neighbors.values()].sort((a, b) =>
+        b.incoming + b.outgoing - a.incoming - a.outgoing || a.node.name.localeCompare(b.node.name, "tr"));
+    const list = document.createElement("ul");
+    for (const item of items) {
+        const li = document.createElement("li");
+        const button = document.createElement("button"), name = document.createElement("span");
+        const count = document.createElement("strong");
+        name.textContent = item.node.name;
+        count.textContent = social
+            ? [item.incoming ? "Gelen " + number(item.incoming) : "",
+                item.outgoing ? "Giden " + number(item.outgoing) : ""].filter(Boolean).join(" · ")
+            : number(item.incoming + item.outgoing);
+        button.type = "button";
+        button.addEventListener("click", () => selectNode(item.node.id));
+        button.append(name, count);
+        li.append(button);
+        list.append(li);
+    }
+    if (!items.length) label.textContent = "Bağlantı bulunmuyor";
+    detail.replaceChildren(title, summary, counts, label, list);
+}
+
+function selectNode(id) {
+    state.selection[state.type] = id;
+    refreshDetail();
+    hideTooltip();
+    schedule();
+}
+
+function resetView() {
+    state.yaw = state.type === "technical" ? -0.14 : -0.12;
+    state.pitch = state.type === "technical" ? 0.13 : 0.12;
+    fit();
+}
+
+function setMode(mode) {
+    state.mode = mode;
+    ui("flat").setAttribute("aria-pressed", String(mode === "2d"));
+    ui("depth").setAttribute("aria-pressed", String(mode === "3d"));
+    hideTooltip();
+    resetView();
+}
+
+function hideTooltip() {
+    ui("tooltip").hidden = true;
+    if (state.hoverEdge !== null) { state.hoverEdge = null; schedule(); }
+}
+
+function mousePoint(event) {
+    const rect = plot.getBoundingClientRect();
+    return {x: event.clientX - rect.left, y: event.clientY - rect.top};
+}
+
+function nearNode(point) {
+    for (let i = state.projected.length - 1; i >= 0; i--) {
+        const item = state.projected[i];
+        if (Math.hypot(point.x - item.x, point.y - item.y) <= item.r + 3) return item;
+    }
+    return null;
+}
+
+function segmentDistance(point, a, b) {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const t = Math.max(0, Math.min(1, ((point.x-a.x)*dx + (point.y-a.y)*dy) /
+        (dx*dx + dy*dy || 1)));
+    return Math.hypot(point.x - a.x - t*dx, point.y - a.y - t*dy);
+}
+
+function nearEdge(point) {
+    let best = null, dist = 5;
+    for (let i = state.curves.length - 1; i >= 0; i--) {
+        const curve = state.curves[i];
+        const {start, end, mid} = curve;
+        if (point.x < Math.min(start.x, mid.x, end.x) - dist ||
+            point.x > Math.max(start.x, mid.x, end.x) + dist ||
+            point.y < Math.min(start.y, mid.y, end.y) - dist ||
+            point.y > Math.max(start.y, mid.y, end.y) + dist) continue;
+        let previous = start;
+        for (let j = 1; j <= 8; j++) {
+            const next = curveAt(curve, j / 8);
+            const value = segmentDistance(point, previous, next);
+            if (value < dist) { best = curve.edge; dist = value; }
+            previous = next;
+        }
+    }
+    return best;
+}
+
+function hover(point) {
+    const item = nearNode(point);
+    const edge = item ? null : nearEdge(point);
+    const tooltip = ui("tooltip");
+    const id = edge?.id ?? null;
+    if (state.hoverEdge !== id) { state.hoverEdge = id; schedule(); }
+    if (!(item || edge)) { tooltip.hidden = true; return; }
+    const social = state.type === "social";
+    tooltip.textContent = item ?
+        item.node.name + "\n" + (social ? "Topluluk " + item.node.group + " · PageRank " +
+            item.node.rank.toLocaleString("tr-TR", {maximumFractionDigits: 4}) : item.node.kind) :
+        edge.from.name + (social ? " → " : " — ") + edge.to.name +
+            "\n" + number(edge.weight) + (social ? " yorum" : " katkı");
+    tooltip.hidden = false;
+    tooltip.style.left = Math.max(5, Math.min(point.x + 13, state.w - tooltip.offsetWidth - 8)) + "px";
+    tooltip.style.top = Math.max(5, Math.min(point.y + 13, state.h - tooltip.offsetHeight - 8)) + "px";
+}
+
+function moveNode(item, dx, dy) {
+    const p = position(item.node);
+    const projected = screen(p);
+    const sx = dx / projected.scale, sy = dy / projected.scale;
+    if (state.mode === "2d") {
+        p.x += sx; p.y += sy;
+    } else {
+        p.x += sx * Math.cos(state.yaw) - sy * Math.sin(state.pitch) * Math.sin(state.yaw);
+        p.y += sy * Math.cos(state.pitch);
+        p.z += sx * Math.sin(state.yaw) + sy * Math.sin(state.pitch) * Math.cos(state.yaw);
+    }
+}
+
+function zoom(factor, anchor = {x: state.w / 2, y: state.h / 2}) {
+    const previous = state.zoom;
+    state.zoom = Math.max(0.5, Math.min(5, previous * factor));
+    const ratio = state.zoom / previous;
+    state.panX = anchor.x - state.w / 2 - (anchor.x - state.w / 2 - state.panX) * ratio;
+    state.panY = anchor.y - state.h / 2 - (anchor.y - state.h / 2 - state.panY) * ratio;
+    hideTooltip();
+    schedule();
+}
+
+plot.addEventListener("pointerdown", event => {
+    if (!board() || event.button !== 0 || state.drag) return;
+    const point = mousePoint(event);
+    state.drag = {id: event.pointerId, item: nearNode(point), point, start: point, moved: false};
+    plot.setPointerCapture(event.pointerId);
+    hideTooltip();
+});
+plot.addEventListener("pointermove", event => {
+    if (!board()) return;
+    const point = mousePoint(event);
+    const drag = state.drag;
+    if (!drag) return hover(point);
+    if (drag.id !== event.pointerId) return;
+    if (!drag.moved && Math.hypot(point.x - drag.start.x, point.y - drag.start.y) < 4) return;
+    drag.moved = true;
+    plot.classList.add("dragging");
+    const dx = point.x - drag.point.x, dy = point.y - drag.point.y;
+    if (drag.item) moveNode(drag.item, dx, dy);
+    else if (state.mode === "3d") {
+        state.yaw += dx * 0.009;
+        state.pitch = Math.max(-1.35, Math.min(1.35, state.pitch + dy * 0.008));
+    } else { state.panX += dx; state.panY += dy; }
+    drag.point = point;
+    schedule();
+});
+function stopDrag(event) {
+    const drag = state.drag;
+    if (!drag || drag.id !== event.pointerId) return;
+    state.drag = null;
+    plot.classList.remove("dragging");
+    if (event.type === "pointerup" && !drag.moved && drag.item) selectNode(drag.item.node.id);
+}
+plot.addEventListener("pointerup", stopDrag);
+plot.addEventListener("pointercancel", stopDrag);
+plot.addEventListener("pointerleave", hideTooltip);
+plot.addEventListener("wheel", event => {
+    if (!board()) return;
+    event.preventDefault();
+    zoom(Math.exp(-Math.sign(event.deltaY) * 0.13), mousePoint(event));
+}, {passive: false});
+
+function nodeMatches() {
+    const query = ui("search").value.trim().toLocaleLowerCase("tr");
+    return query ? board().nodes.filter(node =>
+        node.name.toLocaleLowerCase("tr").includes(query)
+    ).slice(0, 12) : [];
+}
+
+function searchNode(node) {
+    selectNode(node.id);
+    ui("search").value = node.name;
+    ui("search-results").hidden = true;
+}
+
+ui("search").addEventListener("input", () => {
+    const entries = nodeMatches(), results = ui("search-results");
+    results.replaceChildren();
+    for (const node of entries) {
+        const li = document.createElement("li"), button = document.createElement("button");
+        button.type = "button";
+        button.textContent = node.name + (state.type === "technical" ? " · " + node.kind : "");
+        button.addEventListener("click", () => searchNode(node));
+        li.append(button);
+        results.append(li);
+    }
+    results.hidden = !entries.length;
+});
+ui("search").addEventListener("keydown", event => {
+    if (event.key === "Escape") ui("search-results").hidden = true;
+    if (event.key === "Enter") {
+        const result = nodeMatches()[0];
+        if (result) searchNode(result);
+    }
+});
+document.addEventListener("pointerdown", event => {
+    if (!event.target.closest(".search")) ui("search-results").hidden = true;
+});
+
+for (const id of ["first-open", "open-files"]) ui(id).addEventListener("click", () => ui("files").click());
+ui("files").addEventListener("change", event => {
+    importFiles(Array.from(event.target.files));
+    event.target.value = "";
+});
+ui("save-page").addEventListener("click", savePage);
+ui("social").addEventListener("click", () => changeBoard("social"));
+ui("technical").addEventListener("click", () => changeBoard("technical"));
+ui("flat").addEventListener("click", () => setMode("2d"));
+ui("depth").addEventListener("click", () => setMode("3d"));
+ui("zoom-out").addEventListener("click", () => zoom(0.81));
+ui("zoom-in").addEventListener("click", () => zoom(1.23));
+ui("fit").addEventListener("click", fit);
+ui("clear-selection").addEventListener("click", () => selectNode(null));
+ui("show-edges").addEventListener("change", event => {
+    state.all[state.type] = event.target.checked;
+    hideTooltip();
+    schedule();
+});
+new ResizeObserver(resize).observe(plot);
+ui("flat").setAttribute("aria-pressed", "false");
+ui("depth").setAttribute("aria-pressed", "true");
+try {
+    const embedded = JSON.parse(ui("embedded-graphs").textContent || "{}");
+    const boards = {};
+    for (const [type, data] of Object.entries(embedded)) boards[type] = makeBoard(type, data);
+    if (Object.keys(boards).length) adopt(boards);
+} catch (error) {
+    ui("empty").hidden = false;
+    ui("workspace").hidden = true;
+    message("Kayıtlı ağ açılamadı. Kaynak HTML dosyalarını yeniden seçebilirsin.", true);
+}
+
+</script>
+</body>
+</html>
