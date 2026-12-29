@@ -407,3 +407,17 @@ def test_technical_source_support_preserves_social_events(local_config, changes,
         assert events.quality["technical"]["deletion_validation_complete"] is False
         with pytest.raises(ValueError, match="status"):
             build_analysis_context(clean, config.cutoff, {})
+
+
+def test_missing_sha_reference_keeps_both_exception_contracts(local_config):
+    config, _, _ = local_config
+    settings = dict(config.values)
+    del settings["sha_reference_dir"]
+    with pytest.raises(ModuleNotReady) as caught:
+        load_events(replace(config, values=settings))
+    error = caught.value
+    assert isinstance(error, RawInputError)
+    assert error.error_code == "MISSING_DATA"
+    assert error.component == "load_events: sha_reference_dir"
+    assert error.owner == "Kişi 1"
+    assert str(error) == "Configure sha_reference_dir for retrospective identity."
