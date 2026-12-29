@@ -2,9 +2,11 @@
 
 BLM4150 Sosyal Ağ Analizi projesi • **PRD 1.3** • Python **3.12** • veri sözleşmesi **3**.
 
-**Bu paket ekip başlangıç iskeletidir.** Kurulum denetimi ve Streamlit başlangıç
-sayfası çalışır. Gerçek SNet verisi, kimlik/modül dönüşümü, grafik analizleri,
-eğitimli RF, ayrılma hesabı ve öneri motoru henüz uygulanmamıştır.
+ReactiveX/RxJava deposundaki Pull Request (PR) yorum etkileşimlerinden oluşan
+yönlü/ağırlıklı **sosyal ağ (`H`)**, son 12 aylık modül katkılarından oluşan iki
+parçalı **aktif teknik ağ (`R12`)** ve son 6 aylık **ML özellik penceresi (`F6`)**
+birlikte modellenerek düğüm çıkarma (node removal) simülasyonu, Random Forest
+bağlantı tahmini ve en fazla 3 açıklanabilir önleyici iş birliği önerisi üretilir.
 
 ## İlk kurulum — Windows PowerShell
 
@@ -22,7 +24,9 @@ py -3.12 -m venv .venv
 
 Sanal ortamı aktive etmek zorunlu değildir; bu komutlar PowerShell execution
 policy değişikliği istemez. IDE yorumlayıcısı `.venv/Scripts/python.exe` olmalı.
-Açılan başlangıç ekranında gerçek analiz sonucu beklemeyin.
+Gerçek veri veya model dosyası eksikse uygulama **asla sessizce sentetik veriye
+geçmez**; sol menüdeki *Sentetik Fixture Önizleme Modu* yalnızca kullanıcı açıkça
+seçtiğinde etiketli olarak çalışır.
 
 ## Alternatif — uv ile kilitli ortam
 
@@ -79,17 +83,30 @@ Beyza ve ekip G0'da alanları onaylayıp dondurmalıdır.
    veri veya gerçek ML başarısı yerine geçmez.
 5. Küçük PR'larla birleşin. Genel çalışma: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Gerçek veriye geçiş
+## Gerçek veri, SHA referansı ve eğitimli RF modeliyle çalıştırma
 
-[Veri yönergesi](data/raw/README.md) ile yalnız hazır RxJava JSON'u ekleyin.
-`python -m devrescue.pipeline --config config/default.json` mevcut iskelette
-bilerek tamamlanma hatası verir: veri yoksa çıkış 2, veri olsa bile algoritma
-hazır değilse çıkış 3. `--check` başarısı, analiz veya modelin hazır olduğunu
-**göstermez**. Pipeline'ı Kişi 5 gerçek alan fonksiyonlarına bağlayacak.
+1. **Ham RxJava verisi:** [Veri yönergesi](data/raw/README.md) doğrultusunda
+   yalnız hazır `ReactiveX-RxJava.json` dosyasını `data/raw/ReactiveX-RxJava.json`
+   konumuna yerleştirin.
+2. **Sabit SHA kimlik referansı:** `rxjava-sha-account-2026-12-06-v1` paketini
+   `../devrescue-data-share/sha-reference-v1` konumuna yerleştirin (veya config
+   içinde `sha_reference_dir` ile belirtin).
+3. **Eğitilmiş RF modeli (yeniden eğitim gerekmez):** Teslim edilen 4 yan yana
+   dosyayı (`evaluation_model.joblib`, `model_card.json`, `evaluation.json`,
+   `feature_columns.json`) `artifacts/ml/` klasörüne yerleştirin. Model kartındaki
+   sürüm uyumu için `scikit-learn==1.9.1` kullanılmalıdır.
+4. **Çalıştırma:**
+   - Kurulum kontrolü: `python -m devrescue.pipeline --config config/default.json --check`
+   - Uçtan uca CLI pipeline: `python -m devrescue.pipeline --config config/default.json`
+   - Streamlit uygulaması (6 sekme + hazır `render_networks` PNG görselleri + CSV/JSON indirme):
+     `python -m streamlit run app.py`
 
 Sosyal analiz **H**, teknik risk **R12**, ML girdileri **F6** görünümüdür;
-üçü aynı kesime bağlı olsa da dönemleri aynı değildir. Formüller ve sözleşmeler:
-[docs/contracts.md](docs/contracts.md).
+üçü aynı kesime (`C = 2015-08-06T00:00:00Z`) bağlı olsa da dönemleri aynı değildir.
+Kilitli RF test sonucu (`2015-01-01 → 2015-07-01`, eşik `0.2`): `Precision=0.0270`,
+`Recall=0.3000`, `F1=0.0496` (`observed_until=null`, varsayımsal proxy sınırı
+`2015-08-04T23:04:06Z` sınırlılığı ile). Formüller ve sözleşmeler:
+[docs/contracts.md](docs/contracts.md) ve [docs/decisions.md](docs/decisions.md).
 
 ## 2B ve 3B ağ önizlemesi
 

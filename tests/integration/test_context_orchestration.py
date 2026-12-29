@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -15,9 +16,11 @@ from contracts.types import (
     RemovalResult,
 )
 from devrescue.analysis.metrics import compute_metrics
+from devrescue.config import load_config
 from devrescue.context import build_analysis_context_from_asof, subtract_calendar_months
 from devrescue.ml.scoring import score_pairs
 from devrescue.orchestration import (
+    assemble_analysis_with_visuals,
     assemble_from_context,
     list_selectable_developers,
     select_developer,
@@ -218,3 +221,35 @@ def test_assemble_from_context_runs_pipeline_and_marks_missing_model_partial():
     assert bundle.removal.developer_id == "dev:a"
     assert bundle.historical_metrics.graph_summary["node_count"] == 4
     assert bundle.evaluation["status"] == "MODEL_UNAVAILABLE"
+
+
+def test_assemble_analysis_with_visuals_renders_three_pngs_from_historical_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    root = Path(__file__).resolve().parents[2]
+    config = load_config(root / "config/default.json")
+    context = build_analysis_context_from_asof(_asof_bundle(), CUTOFF, {"available": False})
+
+    monkeypatch.setattr(
+        "devrescue.orchestration._prepare_analysis_context",
+        lambda _cfg: (context, None),
+    )
+
+    out_dir = tmp_path / "visuals"
+    bundle, visuals = assemble_analysis_with_visuals(
+        config,
+        selection_mode="pagerank",
+        visuals_output_dir=out_dir,
+    )
+
+    assert bundle.removal is not None
+    assert bundle.removal.developer_id == "dev:a"
+    assert tuple(path.name for path in visuals.files) == (
+        "social_network.png",
+        "technical_network.png",
+        "network_schema.png",
+    )
+    assert len(visuals.files) == len(visuals.captions) == 3
+    for path in visuals.files:
+        assert path.is_file()
+        assert path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")

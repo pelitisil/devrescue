@@ -22,6 +22,7 @@ from contracts.types import (
     RemovalResult,
     Row,
     ScoreProvider,
+    VisualBundle,
 )
 from devrescue.analysis.metrics import compute_metrics
 from devrescue.config import ProjectConfig
@@ -32,6 +33,7 @@ from devrescue.ml.artifacts import load_model_bundle
 from devrescue.ml.scoring import score_pairs
 from devrescue.recommendations.engine import recommend
 from devrescue.risk.removal import simulate_removal
+from devrescue.visuals.networks import render_networks
 
 SelectionMode = Literal["pagerank", "betweenness", "manual"]
 
@@ -190,15 +192,39 @@ def assemble_from_context(
         "status": "MODEL_UNAVAILABLE",
     }
 
+    quality_out = dict(context.quality)
+    quality_out["selectable_developers"] = list(list_selectable_developers(context))
+
     return AnalysisBundle(
         metadata=bundle_metadata,
-        quality=dict(context.quality),
+        quality=quality_out,
         historical_metrics=historical_metrics,
         removal=removal,
         recommendations=recommendations,
         model_card=model_card,
         evaluation=evaluation,
     )
+
+
+def _prepare_analysis_context(
+    config: ProjectConfig,
+) -> tuple[AnalysisContext, ModelBundle | None]:
+    """Config üzerinden model ve birleşik AnalysisContext hazırla."""
+    if not isinstance(config, ProjectConfig):
+        raise ValueError("config must be a ProjectConfig.")
+
+    model_path = config.resolve("model_path")
+    model_bundle, model_info, model_warnings = _try_load_model(model_path)
+
+    clean_events = load_events(config)
+    context = build_analysis_context(clean_events, config.cutoff, model_info)
+    if model_warnings:
+        merged_warnings = tuple(dict.fromkeys((*context.metadata.warnings, *model_warnings)))
+        context = replace(
+            context,
+            metadata=replace(context.metadata, warnings=merged_warnings),
+        )
+    return context, model_bundle
 
 
 def assemble_analysis(
@@ -208,21 +234,8 @@ def assemble_analysis(
     selection_mode: SelectionMode = "pagerank",
 ) -> AnalysisBundle:
     """Alan fonksiyonlarını çağır; hiçbir veri/ML/risk hesabını yeniden yazma."""
-    if not isinstance(config, ProjectConfig):
-        raise ValueError("config must be a ProjectConfig.")
-
-    model_path = config.resolve("model_path")
-    model_bundle, model_info, model_warnings = _try_load_model(model_path)
-
     try:
-        clean_events = load_events(config)
-        context = build_analysis_context(clean_events, config.cutoff, model_info)
-        if model_warnings:
-            merged_warnings = tuple(dict.fromkeys((*context.metadata.warnings, *model_warnings)))
-            context = replace(
-                context,
-                metadata=replace(context.metadata, warnings=merged_warnings),
-            )
+        context, model_bundle = _prepare_analysis_context(config)
         return assemble_from_context(
             context,
             model=model_bundle,
@@ -233,5 +246,43 @@ def assemble_analysis(
     except ModuleNotReady as exc:
         raise ModuleNotReady(
             f"assemble_analysis (beklenen bağımlılık: {exc})",
+            "Kişi 5 — Ömer Faruk Bakırcı",
+        ) from exc
+
+
+def assemble_analysis_with_visuals(
+    config: ProjectConfig,
+    *,
+    developer_id: str | None = None,
+    selection_mode: SelectionMode = "pagerank",
+    visuals_output_dir: Path | None = None,
+    render_networks_fn: Callable[
+        [GraphSnapshot, MetricsBundle, Path], VisualBundle
+    ] = render_networks,
+) -> tuple[AnalysisBundle, VisualBundle]:
+    """Analiz paketini ve Kişi 4'ün render_networks görsellerini tek bağlamdan üret."""
+    try:
+        context, model_bundle = _prepare_analysis_context(config)
+        bundle = assemble_from_context(
+            context,
+            model=model_bundle,
+            selection_mode=selection_mode,
+            developer_id=developer_id,
+            limit=int(config.values["max_recommendations"]),
+        )
+        output_dir = (
+            visuals_output_dir
+            if visuals_output_dir is not None
+            else config.resolve("artifact_dir") / "visuals" / bundle.metadata.run_id
+        )
+        visuals = render_networks_fn(
+            context.historical_snapshot,
+            bundle.historical_metrics,
+            output_dir,
+        )
+        return bundle, visuals
+    except ModuleNotReady as exc:
+        raise ModuleNotReady(
+            f"assemble_analysis_with_visuals (beklenen bağımlılık: {exc})",
             "Kişi 5 — Ömer Faruk Bakırcı",
         ) from exc
