@@ -16,6 +16,8 @@ from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
+from contracts.types import GraphSnapshot, Metadata, VisualBundle
+from devrescue.analysis.metrics import compute_metrics
 from devrescue.config import load_config
 from devrescue.ui.fixture_data import FIXTURE_CUTOFF, build_fixture_bundle
 from devrescue.ui.home import _run_real_analysis
@@ -28,6 +30,7 @@ from devrescue.ui.state import (
     extract_identity_provenance,
     sanitize_for_export,
 )
+from devrescue.visuals.networks import render_networks
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -105,18 +108,33 @@ def test_ui02_real_analysis_forwards_selection_and_invalidates_cache_on_content_
 
     calls: list[tuple[str, str | None]] = []
 
-    def fake_assemble(config, *, developer_id=None, selection_mode="pagerank"):
+    def fake_assemble(
+        config,
+        *,
+        developer_id=None,
+        selection_mode="pagerank",
+        visuals_output_dir=None,
+    ):
         calls.append((selection_mode, developer_id))
         bundle, _, _ = build_fixture_bundle(
             analysis_cutoff=config.cutoff,
             developer_id=developer_id,
             selection_mode=selection_mode,
         )
-        return bundle
+        out = visuals_output_dir or (tmp_path / "visuals")
+        out.mkdir(parents=True, exist_ok=True)
+        img = out / "social_network.png"
+        img.write_bytes(b"\x89PNG\r\n\x1a\n")
+        visuals = VisualBundle(
+            metadata=bundle.metadata,
+            files=(img,),
+            captions=("Sosyal ağ",),
+        )
+        return bundle, visuals
 
     fake_state: dict[str, object] = {}
     with (
-        patch("devrescue.ui.home.assemble_analysis", side_effect=fake_assemble),
+        patch("devrescue.ui.home.assemble_analysis_with_visuals", side_effect=fake_assemble),
         patch("devrescue.ui.home.st.session_state", fake_state),
     ):
         cfg1 = load_config(cfg_path)
@@ -269,3 +287,101 @@ def test_ui_fixture_mode_updates_on_developer_switch_and_never_fakes_rf_success(
     assert not at.exception
     assert any("`dev:tech_only`" in str(m.value) for m in at.markdown)
     assert not any("Simüle Edilen Geliştirici:** `dev:d`" in str(m.value) for m in at.markdown)
+
+
+def test_ui_real_mode_renders_visual_bundle_images_and_nested_rf_evaluation(tmp_path: Path):
+    raw_dummy = tmp_path / "rxjava_dummy.json"
+    raw_dummy.write_text("{}", encoding="utf-8")
+
+    cfg = json.loads((ROOT / "config/default.json").read_text(encoding="utf-8"))
+    cfg["project_root"] = str(ROOT)
+    cfg["raw_data_path"] = str(raw_dummy)
+    cfg["artifact_dir"] = str(tmp_path / "artifacts")
+    isolated_cfg = tmp_path / "real_visuals_config.json"
+    isolated_cfg.write_text(json.dumps(cfg), encoding="utf-8")
+
+    base_bundle, _, _ = build_fixture_bundle(developer_id="dev:a", include_model=True)
+    nested_eval = {
+        "validation": {
+            "threshold": 0.2,
+            "precision": 0.1111,
+            "recall": 0.4286,
+            "f1": 0.1765,
+            "row_count": 2262,
+            "class_counts": {"negative": 2248, "positive": 14},
+            "observed_until": None,
+            "coverage_status": "assumed",
+            "assumed_observed_until": "2015-08-04T23:04:06Z",
+        },
+        "test": {
+            "threshold": 0.2,
+            "precision": 0.0270,
+            "recall": 0.3000,
+            "f1": 0.0496,
+            "row_count": 1582,
+            "class_counts": {"negative": 1572, "positive": 10},
+            "observed_until": None,
+            "coverage_status": "assumed",
+            "assumed_observed_until": "2015-08-04T23:04:06Z",
+        },
+    }
+    nested_bundle = replace(
+        base_bundle,
+        metadata=replace(base_bundle.metadata, warnings=()),
+        evaluation=nested_eval,
+        model_card={
+            **base_bundle.model_card,
+            "observed_until": None,
+            "coverage_status": "assumed",
+            "assumed_observed_until": "2015-08-04T23:04:06Z",
+        },
+    )
+
+    snapshot = GraphSnapshot(
+        metadata=Metadata(
+            run_id="ui-visuals-test",
+            source_manifest_hash="a" * 64,
+            config_hash="b" * 64,
+            analysis_cutoff=FIXTURE_CUTOFF,
+            purpose="historical",
+            status="ok",
+        ),
+        social_nodes=("dev:a", "dev:b"),
+        social_edges=({"src": "dev:a", "dst": "dev:b", "weight": 3},),
+        technical_developers=("dev:a",),
+        modules=("module:rx.operators",),
+        technical_edges=(
+            {"developer_id": "dev:a", "module_id": "module:rx.operators", "weight": 5},
+        ),
+    )
+    metrics = compute_metrics(snapshot)
+
+    def fake_assemble_with_visuals(_config, *, visuals_output_dir=None, **_kwargs):
+        out = visuals_output_dir or (tmp_path / "artifacts/visuals/test")
+        visuals = render_networks(snapshot, metrics, out)
+        return nested_bundle, visuals
+
+    with patch(
+        "devrescue.ui.home.assemble_analysis_with_visuals",
+        side_effect=fake_assemble_with_visuals,
+    ):
+        at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=20).run()
+        at.text_input[0].set_value(str(isolated_cfg)).run()
+
+    assert not at.exception
+    assert not any("henüz bağlanmadı" in str(info.value) for info in at.info)
+    rendered_images = list(at.get("image"))
+    assert len(rendered_images) == 3
+    captions = [img.proto.imgs[0].caption for img in rendered_images]
+    assert any("Sosyal ağ" in c for c in captions)
+    assert any("Teknik katkı ağı" in c for c in captions)
+    assert any("Temsilî şema" in c for c in captions)
+
+    # Nested RF test & validation metrikleri görünmeli (MODEL_UNAVAILABLE uyarısı olmamalı)
+    assert not any("MODEL_UNAVAILABLE" in str(w.value) for w in at.warning)
+    metric_labels = {m.label: m.value for m in at.metric}
+    assert metric_labels.get("Test Precision") == "0.0270"
+    assert metric_labels.get("Test Recall") == "0.3000"
+    assert metric_labels.get("Test F1") == "0.0496"
+    assert metric_labels.get("Val F1") == "0.1765"
+    assert any("proxy" in str(w.value).lower() for w in at.warning)

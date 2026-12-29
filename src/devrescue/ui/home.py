@@ -20,7 +20,7 @@ import streamlit as st
 from contracts.types import SCHEMA_VERSION, AnalysisBundle, VisualBundle
 from devrescue.config import ConfigError, ProjectConfig, load_config
 from devrescue.errors import ModuleNotReady
-from devrescue.orchestration import SelectionMode, assemble_analysis
+from devrescue.orchestration import SelectionMode, assemble_analysis_with_visuals
 from devrescue.ui.fixture_data import build_fixture_bundle
 from devrescue.ui.state import (
     build_cache_key,
@@ -96,7 +96,9 @@ def main() -> None:
         manual_dev: str | None = None
         if selection_mode == "manual":
             # Önce mevcut önbellekteki veya varsayılan çalıştırmadan seçilebilir geliştiricileri al
-            base_bundle = _run_real_analysis(config, selection_mode="pagerank", developer_id=None)
+            base_bundle, _ = _run_real_analysis(
+                config, selection_mode="pagerank", developer_id=None
+            )
             selectable = _extract_selectable_developers(base_bundle)
             if selectable:
                 with st.sidebar:
@@ -109,7 +111,7 @@ def main() -> None:
                 st.info("Elle seçim için uygun geliştirici listesi bulunamadı.")
                 manual_dev = None
 
-        bundle = _run_real_analysis(
+        bundle, visuals = _run_real_analysis(
             config,
             selection_mode=selection_mode if manual_dev is not None else (
                 "pagerank" if selection_mode == "manual" else selection_mode
@@ -130,7 +132,7 @@ def main() -> None:
     _render_analysis_views(
         bundle=bundle,
         config=config,
-        visuals=None,
+        visuals=visuals,
         is_synthetic=False,
         active_tech_summary=None,
     )
@@ -164,8 +166,8 @@ def _run_real_analysis(
     *,
     selection_mode: SelectionMode = "pagerank",
     developer_id: str | None = None,
-) -> AnalysisBundle:
-    """Gerçek veri akışını içerik-özetli deterministik cache anahtarıyla çalıştır (UI-02)."""
+) -> tuple[AnalysisBundle, VisualBundle]:
+    """Gerçek veri akışını ve hazır ağ görsellerini içerik-özetli cache ile çalıştır (UI-02)."""
     cache_key = build_cache_key(
         source_manifest_hash=compute_path_digest(config.resolve("raw_data_path")),
         config_hash=compute_config_digest(config.values),
@@ -178,17 +180,27 @@ def _run_real_analysis(
     )
     cached_key = st.session_state.get("devrescue_cache_key")
     cached_bundle = st.session_state.get("devrescue_bundle")
-    if cached_key == cache_key and isinstance(cached_bundle, AnalysisBundle):
-        return cached_bundle
+    cached_visuals = st.session_state.get("devrescue_visuals")
+    if (
+        cached_key == cache_key
+        and isinstance(cached_bundle, AnalysisBundle)
+        and isinstance(cached_visuals, VisualBundle)
+        and cached_visuals.files
+        and all(path.is_file() for path in cached_visuals.files)
+    ):
+        return cached_bundle, cached_visuals
 
-    bundle = assemble_analysis(
+    visuals_dir = config.resolve("artifact_dir") / "visuals" / cache_key[:12]
+    bundle, visuals = assemble_analysis_with_visuals(
         config,
         developer_id=developer_id,
         selection_mode=selection_mode,
+        visuals_output_dir=visuals_dir,
     )
     st.session_state["devrescue_cache_key"] = cache_key
     st.session_state["devrescue_bundle"] = bundle
-    return bundle
+    st.session_state["devrescue_visuals"] = visuals
+    return bundle, visuals
 
 
 def _render_fixture_flow(config: ProjectConfig, *, selection_mode: SelectionMode) -> None:
@@ -376,9 +388,13 @@ def _render_networks_metrics_tab(
 
     st.subheader("Ağ Görselleri (Kişi 4 VisualBundle)")
     if visuals is not None and visuals.files:
+        rendered_any = False
         for path, caption in zip(visuals.files, visuals.captions, strict=False):
             if path.is_file():
                 st.image(str(path), caption=sanitize_text(caption))
+                rendered_any = True
+        if not rendered_any:
+            st.warning("Ağ görseli dosyaları diskte bulunamadı; analiz yeniden çalıştırılmalıdır.")
     else:
         st.info(
             "Hazır ağ görselleri (Kişi 4 VisualBundle) henüz bağlanmadı; sayısal tablolar gösterilmektedir."
@@ -466,23 +482,75 @@ def _render_recommendations_tab(bundle: AnalysisBundle) -> None:
     )
 
 
+def _format_metric(value: Any) -> str:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return f"{float(value):.4f}"
+    return "-" if value is None else str(value)
+
+
 def _render_rf_tab(bundle: AnalysisBundle) -> None:
     st.subheader("Random Forest Bağlantı Tahmini Değerlendirmesi")
     st.caption(
         "Not: Değerlendirme metrikleri kilitli geçmiş test dönemine (2015 ilk 6 ay) aittir; "
         "analiz kesimi C'deki gelecek 6 ay arşivde gözlenmemiştir."
     )
-    if not bundle.evaluation.get("available", False):
+    evaluation = bundle.evaluation
+    has_nested = isinstance(evaluation.get("test"), Mapping) or isinstance(
+        evaluation.get("validation"), Mapping
+    )
+    is_unavailable = (
+        "MODEL_UNAVAILABLE" in bundle.metadata.warnings
+        or evaluation.get("status") == "MODEL_UNAVAILABLE"
+        or (not has_nested and not evaluation.get("available", False))
+    )
+    if is_unavailable:
         st.warning(
             "Eğitilmiş RF modeli henüz mevcut değil (MODEL_UNAVAILABLE). "
             "Eksik model gerçek 0 başarı olarak gösterilmez."
         )
         return
 
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Precision", bundle.evaluation.get("precision", "-"))
-    c2.metric("Recall", bundle.evaluation.get("recall", "-"))
-    c3.metric("F1", bundle.evaluation.get("f1", "-"))
+    test_metrics = evaluation.get("test") if isinstance(evaluation.get("test"), Mapping) else evaluation
+    val_metrics = evaluation.get("validation") if isinstance(evaluation.get("validation"), Mapping) else None
+
+    st.markdown("**Kilitli Test Dönemi (2015-01-01 → 2015-07-01):**")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Test Precision", _format_metric(test_metrics.get("precision")))
+    c2.metric("Test Recall", _format_metric(test_metrics.get("recall")))
+    c3.metric("Test F1", _format_metric(test_metrics.get("f1")))
+    c4.metric("Eşik (Threshold)", _format_metric(test_metrics.get("threshold")))
+
+    test_counts = test_metrics.get("class_counts")
+    if isinstance(test_counts, Mapping):
+        st.caption(
+            f"Test sınıf dağılımı — Pozitif: {test_counts.get('positive', '-')}, "
+            f"Negatif: {test_counts.get('negative', '-')}, "
+            f"Toplam çift: {test_metrics.get('row_count', '-')}"
+        )
+
+    if val_metrics is not None:
+        st.markdown("**Doğrulama (Validation) Dönemi (2014-07-01 → 2015-01-01):**")
+        v1, v2, v3, v4 = st.columns(4)
+        v1.metric("Val Precision", _format_metric(val_metrics.get("precision")))
+        v2.metric("Val Recall", _format_metric(val_metrics.get("recall")))
+        v3.metric("Val F1", _format_metric(val_metrics.get("f1")))
+        v4.metric("Val Eşik", _format_metric(val_metrics.get("threshold")))
+
+    coverage_status = bundle.model_card.get("coverage_status") or test_metrics.get("coverage_status")
+    assumed_until = bundle.model_card.get("assumed_observed_until") or test_metrics.get(
+        "assumed_observed_until"
+    )
+    if coverage_status == "assumed" or test_metrics.get("observed_until") is None:
+        st.warning(
+            "Kapsam sınırlılığı: `observed_until=null` korunmuştur"
+            + (
+                f"; varsayımsal gözlem sınırı (proxy) `{assumed_until}` olarak raporlanmıştır."
+                if assumed_until
+                else "."
+            )
+            + " Negatif etiketler arşivde gözlenmeyen etkileşimleri temsil eder."
+        )
+
     st.markdown("**Model Kartı ve Dönemler:**")
     st.json(bundle.model_card)
 
