@@ -183,3 +183,10 @@ class RemovalTests(TestCase):
             simulate_removal(replace(context, technical_active_snapshot=bad_snapshot), "dev:a")
         with self.assertRaisesRegex(ValueError, "positive integers"):
             simulate_removal(_context(_technical_edge("a", "m1", 0)), "dev:a")
+
+
+    def test_rejects_swapped_snapshot_purposes(self):
+        context = _context()
+        invalid = replace(context, historical_snapshot=context.technical_active_snapshot)
+        with self.assertRaisesRegex(ValueError, "historical and technical_active"):
+            simulate_removal(invalid, "dev:a")

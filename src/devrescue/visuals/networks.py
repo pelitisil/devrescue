@@ -80,14 +80,16 @@ def _social_image(snapshot: GraphSnapshot, metrics: MetricsBundle, path: Path) -
             graph, positions, labels={node: node.removeprefix("dev:") for node in labels},
             font_size=8, font_color="#14233b", ax=ax,
         )
-        ax.legend(
-            handles=[
-                Line2D([], [], marker="o", linestyle="none", label=f"Topluluk {group}",
-                       color=PALETTE[(group - 1) % len(PALETTE)])
-                for group in sorted(set(groups.values()))
-            ],
-            loc="upper right", frameon=True, fontsize=8, ncols=2,
-        )
+        community_ids = sorted(set(groups.values()))
+        legend = [
+            Line2D([], [], marker="o", linestyle="none", label=f"Topluluk {group}",
+                   color=PALETTE[(group - 1) % len(PALETTE)])
+            for group in community_ids[:len(PALETTE)]
+        ]
+        omitted = len(community_ids) - len(legend)
+        if omitted:
+            legend.append(Line2D([], [], linestyle="none", label=f"+{omitted} topluluk"))
+        ax.legend(handles=legend, loc="upper right", frameon=True, fontsize=8, ncols=2)
     figure.savefig(path, dpi=165)
 
 
@@ -111,8 +113,11 @@ def _technical_image(snapshot: GraphSnapshot, path: Path) -> None:
         ax.text(0.5, 0.5, "Teknik ağ boş", ha="center", va="center", transform=ax.transAxes)
     else:
         positions = {}
+        labels = []
         for center, nodes in ((-1.1, developers), (1.1, modules)):
             ordered = sorted(nodes, key=lambda node: (-graph.degree(node, weight="weight"), node))
+            if len(graph) > 18:
+                labels.extend(sorted(nodes, key=lambda node: (-graph.degree(node), node))[:3])
             columns = min(6, max(1, round((len(ordered) / 1.8) ** 0.5)))
             rows = (len(ordered) + columns - 1) // columns
             for index, node in enumerate(ordered):
@@ -135,13 +140,14 @@ def _technical_image(snapshot: GraphSnapshot, path: Path) -> None:
             graph, positions, nodelist=modules, node_color=AMBER, node_shape="s", node_size=65, ax=ax,
         )
         if len(graph) <= 18:
-            label_positions = {node: (x, y - 0.035) for node, (x, y) in positions.items()}
-            nx.draw_networkx_labels(
-                graph, label_positions, labels={
-                    node: node[1].removeprefix("dev:").removeprefix("module:")
-                    for node in graph
-                }, font_size=8, font_color="#14233b", ax=ax,
-            )
+            labels = list(graph)
+        nx.draw_networkx_labels(
+            graph,
+            {node: (x, y - 0.048) for node, (x, y) in positions.items()},
+            labels={node: node[1].removeprefix("dev:").removeprefix("module:") for node in labels},
+            font_size=8, font_color="#14233b",
+            bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.82, "pad": 0.5}, ax=ax,
+        )
         ax.legend(
             handles=[
                 Line2D([], [], marker="o", linestyle="none", label="Geliştirici", color=BLUE),
@@ -156,28 +162,48 @@ def _representative_image(path: Path) -> None:
     figure = Figure(figsize=(9, 4.7), layout="constrained", facecolor="white")
     ax = figure.subplots()
     ax.set_title("Temsilî ağ şeması", loc="left", fontweight="bold")
-    ax.set_xlim(-0.3, 3.8)
-    ax.set_ylim(-0.2, 2.6)
+    ax.set_xlim(-0.3, 5.8)
+    ax.set_ylim(-0.35, 2.65)
     ax.set_axis_off()
 
-    for name, x, y, marker, color in (
-        ("Geliştirici A", 0.35, 1.78, "o", BLUE),
-        ("Geliştirici B", 0.35, 0.57, "o", BLUE),
-        ("Modül X", 3.1, 1.78, "s", AMBER),
-        ("Modül Y", 3.1, 0.57, "s", AMBER),
-    ):
-        ax.scatter(x, y, s=150, marker=marker, color=color, zorder=3)
-        ax.text(x, y - 0.23, name, ha="center", va="top")
-
+    a, b, c, d = (0.45, 2.05), (2.05, 2.05), (0.45, 0.9), (2.05, 0.9)
+    x, y = (4.85, 2.05), (4.85, 0.9)
+    social_color, technical_color, proposed_color = "#334155", "#64748b", "#047857"
     ax.annotate(
-        "", xy=(0.35, 0.57), xytext=(0.35, 1.78),
-        arrowprops={"arrowstyle": "->", "color": "#334155", "linewidth": 1.7,
-                    "shrinkA": 7, "shrinkB": 8, "connectionstyle": "arc3,rad=-0.28"},
+        "", xy=c, xytext=a,
+        arrowprops={"arrowstyle": "-|>", "color": social_color, "linewidth": 1.7,
+                    "shrinkA": 9, "shrinkB": 9, "connectionstyle": "arc3,rad=-0.26"},
     )
-    ax.text(0.46, 1.1, "2 PR yorumu", va="center")
-    for y, label, line_width in ((1.78, "3 katkı", 2.4), (0.57, "1 katkı", 1.0)):
-        ax.plot([0.35, 3.1], [y, y], color="#64748b", linewidth=line_width, zorder=1)
-        ax.text(1.72, y + 0.11, label, ha="center")
+    ax.text(0.8, 1.49, "2 yorum", va="center")
+    for source, target, count, width in ((b, x, 3, 2.4), (d, y, 1, 1.0)):
+        ax.plot([source[0], target[0]], [source[1], target[1]],
+                color=technical_color, linewidth=width, zorder=1)
+        ax.text((source[0] + target[0]) / 2, source[1] + 0.1, f"{count} katkı", ha="center")
+    ax.annotate(
+        "", xy=d, xytext=b,
+        arrowprops={"arrowstyle": "-", "linestyle": "--", "color": proposed_color,
+                    "linewidth": 2, "shrinkA": 9, "shrinkB": 9,
+                    "connectionstyle": "arc3,rad=0.5"},
+    )
+
+    for name, (node_x, node_y), marker, color in (
+        ("Geliştirici A", a, "o", BLUE), ("Geliştirici B", b, "o", BLUE),
+        ("Geliştirici C", c, "o", BLUE), ("Geliştirici D", d, "o", BLUE),
+        ("Modül X", x, "s", AMBER), ("Modül Y", y, "s", AMBER),
+    ):
+        ax.scatter(node_x, node_y, s=150, marker=marker, color=color, zorder=3)
+        ax.text(node_x, node_y - 0.22, name, ha="center", va="top")
+
+    ax.legend(
+        handles=[
+            Line2D([], [], marker="o", linestyle="none", label="Geliştirici", color=BLUE),
+            Line2D([], [], marker="s", linestyle="none", label="Modül", color=AMBER),
+            Line2D([], [], marker=">", label="Yönlü PR yorumu", color=social_color),
+            Line2D([], [], label="Geliştirici–modül katkısı", color=technical_color),
+            Line2D([], [], linestyle="--", label="Önerilen iş birliği", color=proposed_color),
+        ],
+        loc="lower center", ncols=3, fontsize=9, frameon=False,
+    )
     figure.savefig(path, dpi=165)
 
 
@@ -199,6 +225,7 @@ def render_networks(
         captions=(
             SOCIAL_CAPTION,
             TECHNICAL_CAPTION,
-            "Temsilî şema. Ok PR yorumunun yönünü, çizgi geliştirici–modül katkısını gösterir.",
+            "Temsilî şema. Ok PR yorumunun yönünü, düz çizgi geliştirici–modül katkısını, "
+            "kesik çizgi önerilen iş birliğini gösterir.",
         ),
     )

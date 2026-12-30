@@ -22,6 +22,8 @@ def simulate_removal(context: AnalysisContext, developer_id: str) -> RemovalResu
 
     social = context.historical_snapshot
     active = context.technical_active_snapshot
+    if social.metadata.purpose != "historical" or active.metadata.purpose != "technical_active":
+        raise ValueError("Removal requires historical and technical_active snapshots.")
     metadata_sources = (context.metadata, social.metadata, active.metadata)
     cutoff = context.metadata.analysis_cutoff
     if not isinstance(cutoff, datetime) or cutoff.utcoffset() != timedelta(0):

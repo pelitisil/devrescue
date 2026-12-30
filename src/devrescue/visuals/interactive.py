@@ -3,11 +3,12 @@
 import json
 from argparse import ArgumentParser
 from dataclasses import replace
+from html import escape
 from importlib.resources import files
 from math import ceil, sqrt
 from pathlib import Path
 
-from contracts.types import GraphSnapshot, MetricsBundle, VisualBundle
+from contracts.types import GraphSnapshot, Metadata, MetricsBundle, Row, VisualBundle
 from devrescue.visuals.networks import (
     AMBER,
     BLUE,
@@ -498,13 +499,13 @@ EXPLORER = """
 """
 
 
-def _new_network(directed: bool):
+def _pyvis_network(graph: Row, *, directed: bool):
     try:
         from pyvis.network import Network
     except ModuleNotFoundError as exc:
         if exc.name != "pyvis":
             raise
-        raise RuntimeError("Etkileşimli HTML için pyvis==0.3.2 kurulmalıdır.") from exc
+        raise RuntimeError("Ayrı PyVis HTML dosyaları için pyvis==0.3.2 kurulmalıdır.") from exc
 
     network = Network(
         height="76vh", width="100%", directed=directed, cdn_resources="in_line"
@@ -519,14 +520,31 @@ def _new_network(directed: bool):
         "edges": {"hoverWidth": 2, "selectionWidth": 2, "smooth": False},
         "layout": {"improvedLayout": False},
     }))
+    for node in graph["nodes"]:
+        options = {key: value for key, value in node.items() if key != "id"}
+        network.add_node(node["id"], **options)
+    for edge in graph["edges"]:
+        options = {key: value for key, value in edge.items() if key not in {"from", "to"}}
+        network.add_edge(edge["from"], edge["to"], **options)
     return network
 
 
-def _write_page(network, path, title, description, stats, legend, *, technical=False):
+def _window_label(metadata: Metadata) -> str:
+    end = (metadata.window_end or metadata.analysis_cutoff).isoformat().replace("+00:00", "Z")
+    if metadata.purpose == "historical":
+        return f"H(C) · Arşiv başlangıcı → {end} (hariç)"
+    if metadata.purpose == "technical_active" and metadata.window_start is not None:
+        start = metadata.window_start.isoformat().replace("+00:00", "Z")
+        return f"R12(C) · {start} → {end} (hariç)"
+    raise ValueError("Ağ görseli için geçerli bir H(C) veya R12(C) dönemi gerekli.")
+
+
+def _write_page(network, path, title, description, stats, legend, *, window, technical=False):
     page = network.generate_html(notebook=False)
     anchor = "network = new vis.Network(container, data, options);"
     if not all(token in page for token in (anchor, "<head>", "</head>", "<body>")):
         raise RuntimeError("PyVis HTML şablonu beklenen biçimde değil.")
+    safe_window = escape(window)
     social_current = "" if technical else ' aria-current="page"'
     technical_current = ' aria-current="page"' if technical else ""
     stat_items = "".join(
@@ -540,7 +558,8 @@ def _write_page(network, path, title, description, stats, legend, *, technical=F
         '<nav class="graph-tabs" aria-label="Ağ seçimi">'
         f'<a href="social_network.html"{social_current}>Sosyal ağ</a>'
         f'<a href="technical_network.html"{technical_current}>Teknik ağ</a></nav></header>'
-        f'<section class="graph-intro"><div><h1>{title}</h1><p>{description}</p></div>'
+        f'<section class="graph-intro"><div><h1>{title}</h1><p>{description}</p>'
+        f'<p>{safe_window}</p></div>'
         f'<dl class="graph-stats">{stat_items}</dl></section>'
         + PANEL.replace("__SELECTION__", label).replace("__LEGEND__", legend)
         + "</main>"
@@ -552,55 +571,58 @@ def _write_page(network, path, title, description, stats, legend, *, technical=F
     )
     page = page.replace("</head>", STYLE + "</head>", 1)
     kind = "technical" if technical else "social"
-    opening = f'<body class="dashboard" data-graph="{kind}">' + body
+    opening = f'<body class="dashboard" data-graph="{kind}" data-window="{safe_window}">' + body
     page = page.replace("<body>", opening, 1)
     page = page.replace(anchor, anchor + EXPLORER, 1)
     path.write_text(page, encoding="utf-8")
 
 
-def _social_network(snapshot: GraphSnapshot, metrics: MetricsBundle):
+def _social_graph_data(snapshot: GraphSnapshot, metrics: MetricsBundle) -> Row:
     ranks = {row["developer_id"]: row["pagerank"] for row in metrics.developer_metrics}
     groups = metrics.community_id
     max_rank = max(ranks.values(), default=0) or 1
     positions = _social_positions(snapshot)
 
-    network = _new_network(directed=True)
+    nodes = []
+    edges = []
     for developer in snapshot.social_nodes:
         name = developer.removeprefix("dev:")
         group = groups[developer]
         x, y = positions[developer]
-        network.add_node(
-            developer,
+        nodes.append(dict(
+            id=developer,
             label=" ",
             title=f"{name}\nTopluluk {group}\nPageRank: {ranks[developer]:.4f}",
             displayName=name, kind="Geliştirici", community=group, pagerank=ranks[developer],
             shape="dot", color=PALETTE[(group - 1) % len(PALETTE)], borderWidth=0,
             size=6 + 15 * sqrt(ranks[developer] / max_rank), x=float(x), y=0.83 * float(y),
-        )
+        ))
     for edge in snapshot.social_edges:
         source, target, weight = edge["src"], edge["dst"], edge["weight"]
-        network.add_edge(
-            source, target, arrows={"to": {"enabled": True, "scaleFactor": 0.62}},
+        edges.append(dict(
+            {"from": source, "to": target}, arrows={"to": {"enabled": True, "scaleFactor": 0.62}},
             title=f"{source.removeprefix('dev:')} → {target.removeprefix('dev:')}\n{weight} yorum",
             contributions=weight, width=min(2.6, 0.75 + sqrt(weight) / 3), color=EDGE,
             smooth={"enabled": True, "type": "curvedCW", "roundness": 0.12},
-        )
-    return network
+        ))
+    return {"nodes": nodes, "edges": edges, "window": _window_label(snapshot.metadata)}
 
 
 def _render_social(snapshot: GraphSnapshot, metrics: MetricsBundle, path: Path) -> None:
+    graph = _social_graph_data(snapshot, metrics)
     _write_page(
-        _social_network(snapshot, metrics), path, "Sosyal etkileşim ağı",
+        _pyvis_network(graph, directed=True), path, "Sosyal etkileşim ağı",
         "Oklar yorum yapan geliştiriciden pull request sahibine gider.",
         (("geliştirici", len(snapshot.social_nodes)), ("yönlü bağlantı", len(snapshot.social_edges)),
          ("Louvain topluluğu", len(set(metrics.community_id.values())))),
         '<span>Düğüm rengi: topluluk</span><span>Düğüm boyutu: PageRank</span>'
         '<span class="direction"><b class="legend-in" aria-hidden="true"></b> Gelen yorum</span>'
         '<span class="direction"><b class="legend-out" aria-hidden="true"></b> Giden yorum</span>',
+        window=graph["window"],
     )
 
 
-def _technical_network(snapshot: GraphSnapshot):
+def _technical_graph_data(snapshot: GraphSnapshot) -> Row:
     developers = {item: 0 for item in snapshot.technical_developers}
     modules = {item: 0 for item in snapshot.modules}
 
@@ -625,7 +647,8 @@ def _technical_network(snapshot: GraphSnapshot):
         key=lambda item: (developer_targets.get(item, len(modules)), -developers[item], item),
     )
 
-    network = _new_network(directed=False)
+    nodes = []
+    edges = []
     for totals, ordered, kind, prefix, shape, color, center_x in (
         (developers, developer_order, "Geliştirici", "dev:", "dot", BLUE, -220),
         (modules, module_order, "Modül", "module:", "square", AMBER, 220),
@@ -639,67 +662,67 @@ def _technical_network(snapshot: GraphSnapshot):
             x = center_x + 44 * (column - (columns - 1) / 2)
             y = 44 * (row - (rows - 1) / 2)
             counterpart = "Tüm modüllerdeki katkı" if kind == "Geliştirici" else "Tüm geliştiricilerin katkısı"
-            network.add_node(
-                f"{kind}:{item}",
+            nodes.append(dict(
+                id=f"{kind}:{item}",
                 label=" ",
                 title=f"{name} · {kind}\n{counterpart}: {totals[item]}",
                 displayName=name, kind=kind, x=float(x), y=float(y),
                 shape=shape, color=color, borderWidth=0,
                 size=5 + 6 * sqrt(totals[item] / maximum),
-            )
+            ))
 
     for edge in snapshot.technical_edges:
         developer, module, weight = edge["developer_id"], edge["module_id"], edge["weight"]
-        network.add_edge(
-            f"Geliştirici:{developer}", f"Modül:{module}",
+        edges.append(dict(
+            {"from": f"Geliştirici:{developer}", "to": f"Modül:{module}"},
             title=f"{developer.removeprefix('dev:')} — {module.removeprefix('module:')}\n"
                   f"Bu modüldeki katkı: {weight} commit",
             contributions=weight, width=min(4, 0.7 + sqrt(weight) / 3), color=EDGE,
             primary=module == strongest_by_developer[developer][1],
-        )
-    return network
+        ))
+    return {"nodes": nodes, "edges": edges, "window": _window_label(snapshot.metadata)}
 
 
 def _render_technical(snapshot: GraphSnapshot, path: Path) -> None:
+    graph = _technical_graph_data(snapshot)
     _write_page(
-        _technical_network(snapshot), path, "Teknik katkı ağı",
+        _pyvis_network(graph, directed=False), path, "Teknik katkı ağı",
         "Bir geliştiricinin hangi modüllere katkı verdiğini incele.",
         (("geliştirici", len(snapshot.technical_developers)), ("modül", len(snapshot.modules)),
          ("katkı bağlantısı", len(snapshot.technical_edges))),
         '<span><b class="legend-dot">●</b> Geliştirici</span>'
         '<span><b class="legend-square">■</b> Modül</span><span>Çizgi kalınlığı: katkı sayısı</span>',
-        technical=True,
+        window=graph["window"], technical=True,
     )
 
 
 def render_interactive_networks(
-    snapshot: GraphSnapshot, metrics: MetricsBundle, output_dir: Path
+    snapshot: GraphSnapshot, metrics: MetricsBundle, output_dir: Path,
+    *, technical_snapshot: GraphSnapshot | None = None,
 ) -> VisualBundle:
     """Aynı ağ verisinden tarayıcıda açılan iki etkileşimli HTML üret."""
     output_dir.mkdir(parents=True, exist_ok=True)
     social = output_dir / "social_network.html"
     technical = output_dir / "technical_network.html"
     _render_social(snapshot, metrics, social)
-    _render_technical(snapshot, technical)
+    technical_view = technical_snapshot or snapshot
+    _render_technical(technical_view, technical)
     return VisualBundle(
         metadata=snapshot.metadata,
         files=(social, technical),
-        captions=(SOCIAL_CAPTION, TECHNICAL_CAPTION),
+        captions=(SOCIAL_CAPTION, f"{TECHNICAL_CAPTION} {_window_label(technical_view.metadata)}"),
     )
 
 
 def render_network_preview(
-    snapshot: GraphSnapshot, metrics: MetricsBundle, output_dir: Path
+    snapshot: GraphSnapshot, metrics: MetricsBundle, output_dir: Path,
+    *, technical_snapshot: GraphSnapshot | None = None,
 ) -> Path:
     """Sosyal ve teknik ağları tek, çevrimdışı 2B/3B HTML dosyasına yerleştir."""
     template = files("devrescue.visuals").joinpath("network_preview.html").read_text(encoding="utf-8")
-    networks = {
-        "social": _social_network(snapshot, metrics),
-        "technical": _technical_network(snapshot),
-    }
     graphs = {
-        name: {"nodes": network.nodes, "edges": network.edges}
-        for name, network in networks.items()
+        "social": _social_graph_data(snapshot, metrics),
+        "technical": _technical_graph_data(technical_snapshot or snapshot),
     }
     payload = json.dumps(graphs, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c")
     marker = '<script type="application/json" id="embedded-graphs">'
@@ -713,12 +736,21 @@ def render_network_preview(
 
 def main() -> None:
     from devrescue.analysis.metrics import compute_metrics
-    from devrescue.config import load_config
+    from devrescue.config import ConfigError, load_config
+    from devrescue.context import subtract_calendar_months
     from devrescue.data.asof import get_events_asof
-    from devrescue.data.raw_io import load_events
+    from devrescue.data.canonical_identity import IDENTITY_POLICY
+    from devrescue.data.raw_io import RawInputError, load_events
     from devrescue.graphs.builders import build_snapshot
 
     parser = ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--config", type=Path, default=Path("config/default.json"), help="Proje ayarlarının JSON yolu."
+    )
+    parser.add_argument(
+        "--technical-period", choices=("H", "R12"), default="H",
+        help="Teknik ağ dönemi. H tüm geçmişi, R12 son 12 takvim ayını gösterir.",
+    )
     outputs = parser.add_mutually_exclusive_group()
     outputs.add_argument(
         "--technical-only",
@@ -736,47 +768,41 @@ def main() -> None:
         help="Sosyal ve teknik ağları tek bir koyu temalı 2B/3B HTML dosyasına yaz.",
     )
     args = parser.parse_args()
-    config_path = Path("config/default.json")
-    if not config_path.is_file():
-        raise SystemExit("Komutu DevRescue proje klasörünün PowerShell terminalinde çalıştır.")
-    config = load_config(config_path)
-    reference = config.root.parent / "devrescue-data-share" / "sha-reference-v1"
-    required = (
-        config.resolve("raw_data_path"),
-        config.root / "data/raw/dataset.zip",
-        config.root / "data/raw/truck_factors.json",
-        config.root / "data/raw/zenodo_metadata.json",
-        reference / "manifest.json",
-        reference / "sha_identity_reference_v1.json",
-        reference / "sha_identity_reference_v1.csv",
-    )
-    missing = [str(path) for path in required if not path.is_file()]
-    if missing:
-        raise SystemExit("Eksik dosyalar:\n" + "\n".join(missing))
+    try:
+        config = load_config(args.config)
+        if (config.values.get("identity_policy", IDENTITY_POLICY) == IDENTITY_POLICY
+                and "sha_reference_dir" not in config.values):
+            reference = config.root.parent / "devrescue-data-share" / "sha-reference-v1"
+            config = replace(config, values={**config.values, "sha_reference_dir": str(reference)})
+        events = get_events_asof(load_events(config), config.cutoff)
+    except (ConfigError, RawInputError) as exc:
+        parser.exit(1, f"{exc}\n")
 
-    config = replace(config, values={
-        **config.values,
-        "identity_policy": "retrospective_sha_standardization",
-        "sha_reference_dir": str(reference),
-    })
-    events = get_events_asof(load_events(config), config.cutoff)
     snapshot = build_snapshot(events, None, config.cutoff, "historical")
-    output = config.root / "artifacts" / "rxjava-interactive"
+    technical_view = snapshot
+    if not args.social_only and args.technical_period == "R12":
+        start = subtract_calendar_months(config.cutoff, config.values["risk_months"])
+        technical_view = build_snapshot(events, start, config.cutoff, "technical_active")
+    output = config.resolve("artifact_dir") / "rxjava-interactive"
     output.mkdir(parents=True, exist_ok=True)
 
     if args.technical_only:
         path = output / "technical_network.html"
-        _render_technical(snapshot, path)
+        _render_technical(technical_view, path)
         print(f"HTML oluşturuldu: {path}")
     elif args.social_only:
         path = output / "social_network.html"
         _render_social(snapshot, compute_metrics(snapshot), path)
         print(f"HTML oluşturuldu: {path}")
     elif args.preview:
-        path = render_network_preview(snapshot, compute_metrics(snapshot), output)
+        path = render_network_preview(
+            snapshot, compute_metrics(snapshot), output, technical_snapshot=technical_view
+        )
         print(f"HTML oluşturuldu: {path}")
     else:
-        visuals = render_interactive_networks(snapshot, compute_metrics(snapshot), output)
+        visuals = render_interactive_networks(
+            snapshot, compute_metrics(snapshot), output, technical_snapshot=technical_view
+        )
         for path in visuals.files:
             print(f"HTML oluşturuldu: {path}")
 
