@@ -35,7 +35,8 @@ button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid 
 .picker-button:hover { background:#a1f1fa; color:#06141e; }
 .intro { display:flex; align-items:end; justify-content:space-between; gap:16px; flex-wrap:wrap; padding:16px 0 14px; }
 h1 { margin:0 0 4px; font-size:clamp(22px,3.2vw,34px); letter-spacing:-.045em; line-height:1.15; }
-#context { margin:0; color:var(--muted); }
+#context, #window-label { margin:0; color:var(--muted); }
+#window-label { margin-top:5px; font-size:0.85rem; }
 .tabs { display:flex; gap:5px; margin-top:12px; }
 .tabs button { padding:6px 14px; }
 .stats { display:flex; flex-wrap:wrap; gap:7px; padding:0; margin:0; }
@@ -107,6 +108,7 @@ canvas.dragging { cursor:grabbing; }
       <div>
         <h1 id="heading"></h1>
         <p id="context"></p>
+        <p id="window-label"></p>
         <div class="tabs" role="tablist" aria-label="Ağ görünümü">
           <button type="button" role="tab" id="social" aria-selected="true">Sosyal ağ</button>
           <button type="button" role="tab" id="technical" aria-selected="false">Teknik ağ</button>
@@ -194,7 +196,10 @@ function parseFile(source, filename) {
     const type = marker?.[1].toLowerCase() ||
         (/technical/i.test(filename) || nodes.some(node => node.kind === "Modül" ||
             String(node.id).startsWith("Modül:")) ? "technical" : "social");
-    return makeBoard(type, {nodes, edges});
+    const window = marker && /\bdata-window="([^"]*)"/.exec(
+        source.slice(marker.index, source.indexOf(">", marker.index) + 1)
+    )?.[1];
+    return makeBoard(type, {nodes, edges, window});
 }
 
 function makeBoard(type, data) {
@@ -262,7 +267,8 @@ function makeBoard(type, data) {
         node.importance = social ? node.rank / maxRank : totalWeight(links.get(node.id)) / maxStrength;
     }
     assignPositions(nodes, groups, social);
-    return {type, nodes, edges, links, byId, groups};
+    const window = typeof data.window === "string" ? data.window : "";
+    return {type, nodes, edges, links, byId, groups, window};
 }
 
 function totalWeight(edges) {
@@ -308,6 +314,7 @@ function savePage() {
     const data = {};
     for (const [type, board] of Object.entries(state.boards)) {
         data[type] = {
+            window: board.window,
             nodes: board.nodes.map(({id, name, kind, group, rank, x, y}) =>
                 ({id, name, kind, group, rank, x, y})),
             edges: board.edges.map(edge =>
@@ -684,6 +691,7 @@ function changeBoard(type) {
     ui("heading").textContent = social ? "Sosyal etkileşim ağı" : "Teknik katkı ağı";
     ui("context").textContent = social ? "Oklar yorum yapan geliştiriciden PR sahibine gider."
         : "Çizgi kalınlığı geliştiricinin modüldeki katkı sayısını gösterir.";
+    ui("window-label").textContent = data.window || "Dönem bilgisi belirtilmemiş.";
     ui("social").disabled = !state.boards.social;
     ui("technical").disabled = !state.boards.technical;
     ui("social").setAttribute("aria-selected", String(social));

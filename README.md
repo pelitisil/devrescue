@@ -115,15 +115,21 @@ Kilitli RF test sonucu (`2015-01-01 → 2015-07-01`, eşik `0.2`): `Precision=0.
 açıp `social_network.html` ve `technical_network.html` dosyalarını seçin.
 **Ağları HTML olarak kaydet** ile her iki ağı içeren tek bir yerel dosya üretin.
 
-Ham RxJava dosyaları `data/raw` altında ve sabit SHA referansı
-`../devrescue-data-share/sha-reference-v1` altında hazırsa proje kökünde
-aşağıdaki komutlarla birleşik HTML üretilebilir.
+Ham RxJava verisi ve SHA referansı hazırsa proje kökünde aşağıdaki komutlarla
+PyVis kurmadan birleşik HTML üretilebilir. SHA referansı yapılandırmadaki
+`sha_reference_dir` üzerinden okunur. Bu ayar yoksa önceki ortak dizin
+`../devrescue-data-share/sha-reference-v1` kullanılır.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install pyvis==0.3.2
-.\.venv\Scripts\python.exe -X utf8 -m devrescue.visuals.interactive --preview
+.\.venv\Scripts\python.exe -X utf8 -m devrescue.visuals.interactive --config config/default.json --preview
 Invoke-Item .\artifacts\rxjava-interactive\DevRescue_RxJava_Aglari.html
 ```
+
+Sosyal ağ tarihsel H(C) görünümüdür. Teknik ağ da varsayılan olarak H(C)
+gösterir. Son 12 takvim ayının teknik katkılarını görmek için komuta
+`--technical-period R12` ekleyin. Arayüz, seçilen teknik dönemi tarihleriyle
+yazar. Ayrı `social_network.html` ve `technical_network.html` dosyalarının
+üretimi için `pyvis==0.3.2` gerekir.
 
 Sosyal ağda oklar yorum yapan geliştiriciden PR sahibine yönelir. Teknik ağın
 ayrıntı paneli, seçili geliştirici veya modülün katkılarını gösterir. Tarayıcı

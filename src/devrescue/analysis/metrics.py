@@ -11,7 +11,10 @@ def _build_social_graph(snapshot: GraphSnapshot) -> nx.DiGraph:
     graph.add_nodes_from(sorted(snapshot.social_nodes))
 
     for edge in snapshot.social_edges:
-        graph.add_edge(edge["src"], edge["dst"], weight=edge["weight"])
+        source, target = edge["src"], edge["dst"]
+        if source not in graph or target not in graph:
+            raise ValueError("Social edge endpoints must belong to social_nodes.")
+        graph.add_edge(source, target, weight=edge["weight"])
 
     return graph
 
@@ -28,6 +31,22 @@ def _summarize_directed_graph(graph: nx.DiGraph) -> Row:
 
 
 def compute_metrics(snapshot: GraphSnapshot) -> MetricsBundle:
+    if snapshot.metadata.purpose != "historical":
+        raise ValueError("Social metrics require a historical snapshot.")
+
+    parameters = {
+        "networkx_version": nx.__version__,
+        "degree_weight": None,
+        "betweenness_normalized": True,
+        "betweenness_weight": None,
+        "closeness_wf_improved": True,
+        "closeness_distance": None,
+        "pagerank_alpha": 0.85,
+        "pagerank_weight": "weight",
+        "louvain_weight": "weight",
+        "louvain_resolution": 1,
+        "louvain_seed": 42,
+    }
     graph = _build_social_graph(snapshot)
 
     undirected = nx.Graph()
@@ -39,7 +58,10 @@ def compute_metrics(snapshot: GraphSnapshot) -> MetricsBundle:
         communities = [{node} for node in undirected]
     else:
         communities = nx.community.louvain_communities(
-            undirected, weight="weight", resolution=1, seed=42
+            undirected,
+            weight=parameters["louvain_weight"],
+            resolution=parameters["louvain_resolution"],
+            seed=parameters["louvain_seed"],
         )
 
     community_id = {}
@@ -48,9 +70,17 @@ def compute_metrics(snapshot: GraphSnapshot) -> MetricsBundle:
             community_id[node] = number
 
     max_degree = max(graph.number_of_nodes() - 1, 1)
-    betweenness = nx.betweenness_centrality(graph, normalized=True, weight=None)
-    closeness = nx.closeness_centrality(graph, distance=None, wf_improved=True)
-    pagerank = nx.pagerank(graph, alpha=0.85, weight="weight")
+    betweenness = nx.betweenness_centrality(
+        graph, normalized=parameters["betweenness_normalized"],
+        weight=parameters["betweenness_weight"],
+    )
+    closeness = nx.closeness_centrality(
+        graph, distance=parameters["closeness_distance"],
+        wf_improved=parameters["closeness_wf_improved"],
+    )
+    pagerank = nx.pagerank(
+        graph, alpha=parameters["pagerank_alpha"], weight=parameters["pagerank_weight"],
+    )
 
     developer_metrics = tuple(
         {
@@ -74,6 +104,6 @@ def compute_metrics(snapshot: GraphSnapshot) -> MetricsBundle:
             "community_count": len(communities),
         },
         community_id=community_id,
-        parameters={},
+        parameters=parameters,
         graph_type="directed",
     )
