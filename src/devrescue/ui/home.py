@@ -24,12 +24,15 @@ from devrescue.orchestration import SelectionMode, assemble_analysis_with_visual
 from devrescue.ui.fixture_data import build_fixture_bundle
 from devrescue.ui.state import (
     build_cache_key,
+    build_public_quality_summary,
     compute_config_digest,
     compute_path_digest,
     export_bundle_json,
     export_recommendations_csv,
     export_risk_csv,
     extract_identity_provenance,
+    sanitize_filename_token,
+    sanitize_for_export,
     sanitize_text,
 )
 
@@ -178,17 +181,21 @@ def _run_real_analysis(
         selection_mode=selection_mode,
         sha_reference_hash=compute_path_digest(_resolve_sha_ref_path(config)),
     )
-    cached_key = st.session_state.get("devrescue_cache_key")
-    cached_bundle = st.session_state.get("devrescue_bundle")
-    cached_visuals = st.session_state.get("devrescue_visuals")
+    cache_store = st.session_state.get("devrescue_real_cache")
+    if not isinstance(cache_store, dict):
+        cache_store = {}
+        st.session_state["devrescue_real_cache"] = cache_store
+
+    cached_entry = cache_store.get(cache_key)
     if (
-        cached_key == cache_key
-        and isinstance(cached_bundle, AnalysisBundle)
-        and isinstance(cached_visuals, VisualBundle)
-        and cached_visuals.files
-        and all(path.is_file() for path in cached_visuals.files)
+        isinstance(cached_entry, tuple)
+        and len(cached_entry) == 2
+        and isinstance(cached_entry[0], AnalysisBundle)
+        and isinstance(cached_entry[1], VisualBundle)
+        and cached_entry[1].files
+        and all(path.is_file() for path in cached_entry[1].files)
     ):
-        return cached_bundle, cached_visuals
+        return cached_entry[0], cached_entry[1]
 
     visuals_dir = config.resolve("artifact_dir") / "visuals" / cache_key[:12]
     bundle, visuals = assemble_analysis_with_visuals(
@@ -197,6 +204,9 @@ def _run_real_analysis(
         selection_mode=selection_mode,
         visuals_output_dir=visuals_dir,
     )
+    if len(cache_store) >= 16:
+        cache_store.pop(next(iter(cache_store)))
+    cache_store[cache_key] = (bundle, visuals)
     st.session_state["devrescue_cache_key"] = cache_key
     st.session_state["devrescue_bundle"] = bundle
     st.session_state["devrescue_visuals"] = visuals
@@ -355,6 +365,16 @@ def _render_data_quality_tab(bundle: AnalysisBundle, *, is_synthetic: bool) -> N
     if isinstance(ref, Mapping) and isinstance(cur, Mapping):
         st.markdown("**Kaynak Rapor Referansı vs. Bu Çalıştırma (Ham ad/e-posta gösterilmez):**")
         st.json({"kaynak_rapor_referansi": dict(ref), "bu_calistirma": dict(cur)})
+    else:
+        public_q = build_public_quality_summary(q)
+        real_sections = {
+            k: public_q[k]
+            for k in ("archive", "cutoff", "archive_comment_reconciliation", "technical")
+            if k in public_q
+        }
+        if real_sections:
+            st.markdown("**Gerçek Çalıştırma Temizlik ve Kapsam Özeti (Ham ad/e-posta içermez):**")
+            st.json(real_sections)
 
 
 def _render_networks_metrics_tab(
@@ -386,7 +406,7 @@ def _render_networks_metrics_tab(
     else:
         st.info("Sosyal ağ metrik tablosu boş.")
 
-    st.subheader("Ağ Görselleri (Kişi 4 VisualBundle)")
+    st.subheader("Ağ Görselleri (Kişi 4 VisualBundle — Tarihsel H(C))")
     if visuals is not None and visuals.files:
         rendered_any = False
         for path, caption in zip(visuals.files, visuals.captions, strict=False):
@@ -400,10 +420,15 @@ def _render_networks_metrics_tab(
             "Hazır ağ görselleri (Kişi 4 VisualBundle) henüz bağlanmadı; sayısal tablolar gösterilmektedir."
         )
 
-    if active_tech_summary and active_tech_summary.get("technical_edges"):
+    effective_tech = active_tech_summary or (
+        bundle.quality.get("active_technical_summary")
+        if isinstance(bundle.quality.get("active_technical_summary"), Mapping)
+        else None
+    )
+    if effective_tech and effective_tech.get("technical_edges"):
         st.subheader("Aktif Teknik Katkılar — R12(C) (Son 12 Ay)")
         st.dataframe(
-            pd.DataFrame(active_tech_summary["technical_edges"]),
+            pd.DataFrame(effective_tech["technical_edges"]),
             use_container_width=True,
             hide_index=True,
         )
@@ -513,7 +538,21 @@ def _render_rf_tab(bundle: AnalysisBundle) -> None:
     test_metrics = evaluation.get("test") if isinstance(evaluation.get("test"), Mapping) else evaluation
     val_metrics = evaluation.get("validation") if isinstance(evaluation.get("validation"), Mapping) else None
 
-    st.markdown("**Kilitli Test Dönemi (2015-01-01 → 2015-07-01):**")
+    periods = bundle.model_card.get("periods") if isinstance(bundle.model_card, Mapping) else None
+    test_period = periods.get("test") if isinstance(periods, Mapping) else None
+    val_period = periods.get("validation") if isinstance(periods, Mapping) else None
+    test_span = (
+        f"{str(test_period.get('cutoff', ''))[:10]} → {str(test_period.get('label_end', ''))[:10]}"
+        if isinstance(test_period, Mapping) and test_period.get("cutoff")
+        else "2015-01-01 → 2015-07-01"
+    )
+    val_span = (
+        f"{str(val_period.get('cutoff', ''))[:10]} → {str(val_period.get('label_end', ''))[:10]}"
+        if isinstance(val_period, Mapping) and val_period.get("cutoff")
+        else "2014-07-01 → 2015-01-01"
+    )
+
+    st.markdown(f"**Kilitli Test Dönemi ({test_span}):**")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Test Precision", _format_metric(test_metrics.get("precision")))
     c2.metric("Test Recall", _format_metric(test_metrics.get("recall")))
@@ -529,18 +568,34 @@ def _render_rf_tab(bundle: AnalysisBundle) -> None:
         )
 
     if val_metrics is not None:
-        st.markdown("**Doğrulama (Validation) Dönemi (2014-07-01 → 2015-01-01):**")
+        st.markdown(f"**Doğrulama (Validation) Dönemi ({val_span}):**")
         v1, v2, v3, v4 = st.columns(4)
         v1.metric("Val Precision", _format_metric(val_metrics.get("precision")))
         v2.metric("Val Recall", _format_metric(val_metrics.get("recall")))
         v3.metric("Val F1", _format_metric(val_metrics.get("f1")))
         v4.metric("Val Eşik", _format_metric(val_metrics.get("threshold")))
 
-    coverage_status = bundle.model_card.get("coverage_status") or test_metrics.get("coverage_status")
-    assumed_until = bundle.model_card.get("assumed_observed_until") or test_metrics.get(
-        "assumed_observed_until"
+    card_prov = (
+        bundle.model_card.get("identity_provenance")
+        if isinstance(bundle.model_card.get("identity_provenance"), Mapping)
+        else {}
     )
-    if coverage_status == "assumed" or test_metrics.get("observed_until") is None:
+    coverage_status = (
+        bundle.model_card.get("coverage_status")
+        or card_prov.get("coverage_status")
+        or test_metrics.get("coverage_status")
+    )
+    assumed_until = (
+        bundle.model_card.get("assumed_observed_until")
+        or card_prov.get("assumed_observed_until")
+        or test_metrics.get("assumed_observed_until")
+    )
+    observed_until_val = (
+        card_prov.get("observed_until")
+        if "observed_until" in card_prov
+        else test_metrics.get("observed_until")
+    )
+    if coverage_status == "assumed" or observed_until_val is None:
         st.warning(
             "Kapsam sınırlılığı: `observed_until=null` korunmuştur"
             + (
@@ -552,7 +607,7 @@ def _render_rf_tab(bundle: AnalysisBundle) -> None:
         )
 
     st.markdown("**Model Kartı ve Dönemler:**")
-    st.json(bundle.model_card)
+    st.json(sanitize_for_export(bundle.model_card))
 
 
 def _render_downloads_tab(bundle: AnalysisBundle) -> None:
@@ -561,22 +616,23 @@ def _render_downloads_tab(bundle: AnalysisBundle) -> None:
         "Tüm indirmeler run_id, C kesimi, alt pencere tarihleri ve gerçek/varsayımsal ayrımını "
         "korur; NaN/Infinity, iç denetim/karantina satırları ve ham ad/e-posta içermez."
     )
+    safe_run_id = sanitize_filename_token(bundle.metadata.run_id)
     col1, col2, col3 = st.columns(3)
     col1.download_button(
         "Modül Risk Tablosu (CSV)",
         data=export_risk_csv(bundle),
-        file_name=f"devrescue_risk_{bundle.metadata.run_id}.csv",
+        file_name=f"devrescue_risk_{safe_run_id}.csv",
         mime="text/csv",
     )
     col2.download_button(
         "İş Birliği Önerileri (CSV)",
         data=export_recommendations_csv(bundle),
-        file_name=f"devrescue_recommendations_{bundle.metadata.run_id}.csv",
+        file_name=f"devrescue_recommendations_{safe_run_id}.csv",
         mime="text/csv",
     )
     col3.download_button(
         "Tam AnalysisBundle (JSON)",
         data=export_bundle_json(bundle),
-        file_name=f"devrescue_bundle_{bundle.metadata.run_id}.json",
+        file_name=f"devrescue_bundle_{safe_run_id}.json",
         mime="application/json",
     )

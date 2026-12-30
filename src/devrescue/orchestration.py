@@ -6,6 +6,7 @@ hiçbir veri temizleme, kimlik eşleme, grafik, ML veya ayrılma hesabını yeni
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -194,6 +195,15 @@ def assemble_from_context(
 
     quality_out = dict(context.quality)
     quality_out["selectable_developers"] = list(list_selectable_developers(context))
+    quality_out.setdefault(
+        "active_technical_summary",
+        {
+            "modules": list(context.technical_active_snapshot.modules),
+            "technical_edges": [
+                dict(edge) for edge in context.technical_active_snapshot.technical_edges
+            ],
+        },
+    )
 
     return AnalysisBundle(
         metadata=bundle_metadata,
@@ -270,10 +280,13 @@ def assemble_analysis_with_visuals(
             developer_id=developer_id,
             limit=int(config.values["max_recommendations"]),
         )
+        safe_run_id = (
+            re.sub(r"[^A-Za-z0-9._-]+", "_", bundle.metadata.run_id).strip("._-") or "run"
+        )
         output_dir = (
             visuals_output_dir
             if visuals_output_dir is not None
-            else config.resolve("artifact_dir") / "visuals" / bundle.metadata.run_id
+            else config.resolve("artifact_dir") / "visuals" / safe_run_id
         )
         visuals = render_networks_fn(
             context.historical_snapshot,

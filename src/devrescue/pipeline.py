@@ -50,13 +50,35 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise ConfigError(
                 "Gerçek RxJava JSON yok. data/raw/README.md yönergesini izleyin. Sentetik veriye geçilmedi."
             )
-        assemble_analysis(config)
+        bundle = assemble_analysis(config)
+        print(
+            json.dumps(
+                {
+                    "run_id": bundle.metadata.run_id,
+                    "status": bundle.metadata.status,
+                    "analysis_cutoff": bundle.metadata.analysis_cutoff.isoformat(),
+                    "selected_developer": (
+                        bundle.removal.developer_id if bundle.removal is not None else None
+                    ),
+                    "affected_module_count": (
+                        len(bundle.removal.affected_modules) if bundle.removal is not None else 0
+                    ),
+                    "recommendation_count": len(bundle.recommendations),
+                    "warnings": list(bundle.metadata.warnings),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
     except ConfigError as exc:
         print(f"YAPILANDIRMA: {exc}", file=sys.stderr)
         return 2
     except ModuleNotReady as exc:
         print(f"TAMAMLANMADI: {exc}", file=sys.stderr)
         return 3
+    except ValueError as exc:
+        print(f"GİRDİ HATASI: {exc}", file=sys.stderr)
+        return 2
     return 0
 
 

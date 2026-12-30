@@ -17,6 +17,7 @@ from typing import Any
 from contracts.types import SCHEMA_VERSION, AnalysisBundle
 
 _EMAIL_PATTERN = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_UNSAFE_PATH_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 _FORBIDDEN_KEYS = frozenset(
     {
         "email",
@@ -58,8 +59,20 @@ _PUBLIC_QUALITY_ALLOWLIST = frozenset(
         "technical_edge_count",
         "unmatched_commit_count",
         "coverage_warnings",
+        "label_horizon_status",
+        "archive",
+        "cutoff",
+        "archive_comment_reconciliation",
+        "technical",
     }
 )
+
+
+def sanitize_filename_token(value: object, *, default: str = "run") -> str:
+    """Windows/macOS/Linux dosya ve klasör adları için güvenli token üret (':' vb. temizlenir)."""
+    raw = "" if value is None else str(value).strip()
+    cleaned = _UNSAFE_PATH_CHARS.sub("_", raw).strip("._-")
+    return cleaned or default
 
 _PUBLIC_PROVENANCE_ALLOWLIST = frozenset(
     {
@@ -284,7 +297,9 @@ def export_recommendations_csv(bundle: AnalysisBundle) -> str:
         "run_id",
         "analysis_cutoff",
         "r12_window_start",
+        "r12_window_end",
         "f6_window_start",
+        "f6_window_end",
         "rank",
         "developer_id",
         "candidate_id",
@@ -309,7 +324,9 @@ def export_recommendations_csv(bundle: AnalysisBundle) -> str:
                 "run_id": bundle.metadata.run_id,
                 "analysis_cutoff": bundle.metadata.analysis_cutoff.isoformat(),
                 "r12_window_start": r12.get("start", ""),
+                "r12_window_end": r12.get("end", bundle.metadata.analysis_cutoff.isoformat()),
                 "f6_window_start": f6.get("start", ""),
+                "f6_window_end": f6.get("end", bundle.metadata.analysis_cutoff.isoformat()),
                 "rank": rec.rank,
                 "developer_id": rec.developer_id,
                 "candidate_id": rec.candidate_id,

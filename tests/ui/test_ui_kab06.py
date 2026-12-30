@@ -28,6 +28,7 @@ from devrescue.ui.state import (
     export_recommendations_csv,
     export_risk_csv,
     extract_identity_provenance,
+    sanitize_filename_token,
     sanitize_for_export,
 )
 from devrescue.visuals.networks import render_networks
@@ -385,3 +386,77 @@ def test_ui_real_mode_renders_visual_bundle_images_and_nested_rf_evaluation(tmp_
     assert metric_labels.get("Test F1") == "0.0496"
     assert metric_labels.get("Val F1") == "0.1765"
     assert any("proxy" in str(w.value).lower() for w in at.warning)
+
+
+def test_windows_safe_run_id_fixture_active_exclusion_and_multislot_cache(tmp_path: Path):
+    # 1) Windows-safe filename token strips ':' from real asof:<hash> run_ids
+    assert sanitize_filename_token("asof:abcdef123456") == "asof_abcdef123456"
+    assert ":" not in sanitize_filename_token("asof:2015-08-06T00:00:00Z")
+
+    # 2) Fixture recommendations never suggest an already-active contributor of that module
+    bundle_c, _, _ = build_fixture_bundle(developer_id="dev:c", selection_mode="manual")
+    for rec in bundle_c.recommendations:
+        if rec.module_id == "module:rx.subjects":
+            assert rec.candidate_id != "dev:a"
+
+    # 3) Multi-slot cache avoids double-run thrashing between pagerank and manual modes
+    raw_file = tmp_path / "rxjava.json"
+    raw_file.write_text('{"commits": [], "prs": []}', encoding="utf-8")
+    cfg_dict = json.loads((ROOT / "config/default.json").read_text(encoding="utf-8"))
+    cfg_dict["project_root"] = str(ROOT)
+    cfg_dict["raw_data_path"] = str(raw_file)
+    cfg_path = tmp_path / "cfg.json"
+    cfg_path.write_text(json.dumps(cfg_dict), encoding="utf-8")
+    cfg = load_config(cfg_path)
+
+    calls: list[tuple[str, str | None]] = []
+
+    def fake_assemble(
+        config,
+        *,
+        developer_id=None,
+        selection_mode="pagerank",
+        visuals_output_dir=None,
+    ):
+        calls.append((selection_mode, developer_id))
+        b, _, _ = build_fixture_bundle(
+            analysis_cutoff=config.cutoff,
+            developer_id=developer_id,
+            selection_mode=selection_mode,
+        )
+        out = visuals_output_dir or (tmp_path / "visuals")
+        out.mkdir(parents=True, exist_ok=True)
+        img = out / "social_network.png"
+        img.write_bytes(b"\x89PNG\r\n\x1a\n")
+        return b, VisualBundle(metadata=b.metadata, files=(img,), captions=("Sosyal ağ",))
+
+    fake_state: dict[str, object] = {}
+    with (
+        patch("devrescue.ui.home.assemble_analysis_with_visuals", side_effect=fake_assemble),
+        patch("devrescue.ui.home.st.session_state", fake_state),
+    ):
+        _run_real_analysis(cfg, selection_mode="pagerank", developer_id=None)
+        _run_real_analysis(cfg, selection_mode="manual", developer_id="dev:d")
+        # Rerun in manual mode: both pagerank and manual must hit cache (still 2 calls total!)
+        _run_real_analysis(cfg, selection_mode="pagerank", developer_id=None)
+        _run_real_analysis(cfg, selection_mode="manual", developer_id="dev:d")
+        assert len(calls) == 2
+
+    # 4) Real-mode nested quality summaries survive JSON export while quarantine stays stripped
+    real_like_quality = {
+        **bundle_c.quality,
+        "archive": {"pull_requests": 100, "commits": 3015},
+        "cutoff": {"clean_comments": 2409},
+        "technical": {
+            "contribution_count": 340,
+            "unresolved_records": [{"commit_sha": "deadbeef" * 5}],
+        },
+        "social_quarantine": [{"github_user_id": 12345}],
+    }
+    exported = export_bundle_json(replace(bundle_c, quality=real_like_quality))
+    parsed = json.loads(exported)
+    assert parsed["bundle"]["quality"]["archive"]["commits"] == 3015
+    assert parsed["bundle"]["quality"]["cutoff"]["clean_comments"] == 2409
+    assert parsed["bundle"]["quality"]["technical"]["contribution_count"] == 340
+    assert "unresolved_records" not in exported
+    assert "social_quarantine" not in exported

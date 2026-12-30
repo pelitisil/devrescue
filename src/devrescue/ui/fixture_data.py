@@ -158,11 +158,18 @@ def build_fixture_bundle(
 
     fragile = [r for r in affected_rows if int(r["a_after"]) <= 1]
     recs: list[Recommendation] = []
-    candidate_cycle = [u for u in ("dev:a", "dev:b", "dev:c", "dev:d") if u != chosen]
-    for idx, mod_row in enumerate(fragile[:3]):
-        if idx >= len(candidate_cycle):
+    used_candidates: set[str] = set()
+    candidate_pool = [u for u in ("dev:a", "dev:b", "dev:c", "dev:d") if u != chosen]
+    for mod_row in fragile:
+        if len(recs) >= 3:
             break
-        cand = candidate_cycle[idx]
+        mod_id = str(mod_row["module_id"])
+        active_in_module = set(mod_devs.get(mod_id, ()))
+        available = [u for u in candidate_pool if u not in active_in_module and u not in used_candidates]
+        if not available:
+            continue
+        cand = available[0]
+        used_candidates.add(cand)
         s_val = 0.62 if include_model else 0.0
         t_val = 0.45
         r_val = float(mod_row["R"])
@@ -171,17 +178,17 @@ def build_fixture_bundle(
         a_pot = a_after + 1
         recs.append(
             Recommendation(
-                rank=idx + 1,
+                rank=len(recs) + 1,
                 developer_id=chosen,
                 candidate_id=cand,
-                module_id=str(mod_row["module_id"]),
+                module_id=mod_id,
                 S=s_val,
                 T=t_val,
                 R=r_val,
                 score=score,
                 social_basis="new_predicted" if include_model else "technical_only",
                 reason=(
-                    f"[Sentetik Fixture] {cand}, {chosen} projedeyken {mod_row['module_id']} "
+                    f"[Sentetik Fixture] {cand}, {chosen} projedeyken {mod_id} "
                     f"modülünde önleyici iş birliği adayıdır."
                 ),
                 potential_after={
