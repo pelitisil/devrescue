@@ -1,5 +1,11 @@
 # Başlangıç teslimi ve ilerleme
 
+> **18 Aralık 2026 · Kişi 1.** Aşağıdaki başlangıç listesi tarihsel
+> haliyle korunuyor. Güncel [veri ve kimlik yöntemi](person1-data-methodology.md)
+> ile [KAB01–KAB08 katkı ve kapı durumu](person1-acceptance.md) ayrı
+> kaydedildi. Beş kesimde geçmiş özellikler doğrulandı. V5-B, gerçek eğitim,
+> uçtan uca ekip kabulü ve UI akran incelemesi açık.
+
 ## Hazır olan altyapı
 
 - Paket/klasör düzeni, kurulum tanımı ve ekip belgeleri.

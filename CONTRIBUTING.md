@@ -3,9 +3,9 @@
 ## Günlük akış
 
 ```sh
-git switch main
+git switch develop
 git pull --ff-only
-git switch -c feature/person-2-technical-events
+git pull --ff-only origin develop
 ```
 
 Dal adı kendi kişi numaranıza göre değişir. Örnekler:
@@ -14,8 +14,7 @@ Dal adı kendi kişi numaranıza göre değişir. Örnekler:
 Kişi 2'nin ilk dalı `feature/person-2-repo-setup` olabilir.
 
 Kendi dosyanızı, ilgili testlerinizi ve yöntem notunuzu aynı küçük PR'da gönderin.
-`main` üzerine doğrudan ortak geliştirme yapmayın; zorunlu branch protection
-ayrı bir GitHub ayarıdır ve bu pakette etkinleştirilmiş değildir.
+Günlük çalışma ve push hedefi `develop` dalıdır. `main` doğrudan push kabul etmez: PR, bir onay ve yönetici dahil bypass yasağı tanımlandı. Aynı dosyada eşzamanlı çalışmayın; push öncesi `git pull --ff-only` kullanın. Güncelleme reddedilirse force push yapmayın; değişiklikleri çekip çakışmayı dosya sahibiyle çözün.
 
 ```sh
 uv run --locked pytest
@@ -23,10 +22,10 @@ uv run --locked ruff check .
 git status
 git add <yalniz-ilgili-dosyalar>
 git commit -m "feat: teknik katkı dönüşümünü ekle"
-git push -u origin feature/person-2-technical-events
+git push origin develop
 ```
 
-Sonra GitHub'da kendi dalınızdan `main` hedefli PR açın. Force push ve geçmiş
+İsteğe bağlı feature dalı kullandıysanız PR hedefi `develop` olmalıdır. Ekipçe doğrulanan sürüm için `develop → main` PR açın ve başka bir ekip üyesinin onayını alın. Force push ve geçmiş
 silmeyi varsayılan iş akışı yapmayın. Çakışmada dosya sahibiyle birlikte çözün.
 
 ## Tek sahiplik ve inceleme
